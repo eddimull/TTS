@@ -494,6 +494,44 @@ class EventDataService
         ];
     }
 
+    /** Event columns an event update may write directly (the rest go to additional_data). */
+    public const UPDATABLE_COLUMNS = ['title', 'date', 'start_time', 'end_time', 'notes', 'venue_name', 'venue_address', 'price'];
+
+    /**
+     * Apply a validated {@see \App\Http\Requests\Mobile\UpdateEventRequest}
+     * payload to an event: columns, additional_data (attire, timeline, flags,
+     * lodging, wedding) and the venue mirror onto the eventable. Shared by the
+     * mobile PATCH /events/{event} endpoint and the MCP update_event tool.
+     * Only the keys present in the request are changed.
+     */
+    public function updateEvent(Events $event, Request $request): Events
+    {
+        $ad = $this->applyAdditionalDataChanges(
+            $event->additional_data ?? new \stdClass(),
+            $request,
+        );
+
+        $event->update([
+            ...$request->only(self::UPDATABLE_COLUMNS),
+            'additional_data' => $ad,
+        ]);
+
+        // Mirror venue writes (including null-clears) onto eventables that
+        // still carry their own venue columns (e.g. rehearsals). Otherwise
+        // rehearsal screens keep showing the old venue, and resolved_venue_*
+        // resurrects it whenever the event row is null.
+        $venueData = $request->only(['venue_name', 'venue_address']);
+        $eventable = $event->eventable;
+        if ($venueData && $eventable) {
+            $mirror = array_filter($venueData, fn ($k) => $eventable->isFillable($k), ARRAY_FILTER_USE_KEY);
+            if ($mirror) {
+                $eventable->update($mirror);
+            }
+        }
+
+        return $event;
+    }
+
     /**
      * Apply incoming request fields to the event's additional_data blob.
      */

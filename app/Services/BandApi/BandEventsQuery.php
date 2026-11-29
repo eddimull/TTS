@@ -6,22 +6,55 @@ use App\Models\BandEvents;
 use App\Models\Bands;
 use App\Models\Bookings;
 use App\Models\Events;
+use App\Services\Mobile\EventDataService;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 
 /**
  * A band's events — from bookings and legacy band events (polymorphic) — in
  * the developer API's `/events` row shape. Shared by the REST endpoint and the
- * MCP `list_events` tool.
+ * MCP event tools (`list_events`, `get_event`, `update_event`).
  */
 class BandEventsQuery
 {
+    public function __construct(
+        private EventDataService $eventData,
+    ) {}
+
     /**
      * @param  array<string, mixed>  $filters  validated {@see DateFilters::rules()} input
      * @return Collection<int, array<string, mixed>>
      */
     public function forBand(Bands $band, array $filters = []): Collection
     {
-        $query = Events::where(function ($query) use ($band) {
+        $query = $this->query($band);
+
+        foreach (DateFilters::constraints($filters) as [$operator, $value]) {
+            $query->whereDate('date', $operator, $value);
+        }
+
+        return $query->orderBy('date', 'asc')
+            ->orderBy('start_time', 'asc')
+            ->get()
+            ->map(fn (Events $event) => $this->format($event));
+    }
+
+    /**
+     * One of the band's events (from a booking or a legacy band event) by id,
+     * or null when it doesn't exist or belongs to another band.
+     */
+    public function find(Bands $band, mixed $eventId): ?Events
+    {
+        return $this->query($band)->whereKey($eventId)->first();
+    }
+
+    /**
+     * @return Builder<Events>
+     */
+    private function query(Bands $band): Builder
+    {
+        return Events::where(function ($query) use ($band) {
             $query->where(function ($q) use ($band) {
                 // Events from bookings
                 $q->where('eventable_type', Bookings::class)
@@ -36,15 +69,6 @@ class BandEventsQuery
                     });
             });
         })->with(['eventable', 'type']);
-
-        foreach (DateFilters::constraints($filters) as [$operator, $value]) {
-            $query->whereDate('date', $operator, $value);
-        }
-
-        return $query->orderBy('date', 'asc')
-            ->orderBy('start_time', 'asc')
-            ->get()
-            ->map(fn (Events $event) => $this->format($event));
     }
 
     /**
@@ -77,6 +101,25 @@ class BandEventsQuery
             'notes' => $event->notes,
             'is_public' => isset($event->additional_data->public)
                 && in_array($event->additional_data->public, [1, true, '1', 'true'], true),
+        ];
+    }
+
+    /**
+     * One event in full: the {@see format()} row plus its end time and the
+     * details kept in additional_data (timeline, attire, outdoor/backline/
+     * production flags, lodging, performance and wedding details).
+     *
+     * @return array<string, mixed>
+     */
+    public function formatDetail(Events $event): array
+    {
+        $details = $this->eventData->parseAdditionalData($event->additional_data);
+
+        return [
+            ...$this->format($event),
+            'end_time' => $event->end_time?->format('H:i'),
+            // format() already derives is_public as a strict boolean.
+            ...Arr::except($details, ['is_public']),
         ];
     }
 }
