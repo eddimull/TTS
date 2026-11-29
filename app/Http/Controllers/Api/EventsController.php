@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Services\BandApi\BandEventsQuery;
+use App\Services\BandApi\BandEventsService;
 use App\Services\BandApi\DateFilters;
 use Illuminate\Http\Request;
 use OpenApi\Attributes as OA;
@@ -71,5 +72,54 @@ class EventsController extends Controller
         }
 
         return response()->json($response);
+    }
+
+    #[OA\Patch(
+        path: '/events/{id}',
+        operationId: 'updateEvent',
+        summary: 'Partially update an event',
+        description: "Partial update of one of the band's events (from a booking or a legacy band event): send only the fields you want to change. `null` clears `end_time`, `notes`, `venue_name`, `venue_address` and `attire`.\n\n`timeline` replaces the whole timeline; an entry's `time` is `HH:MM` (on the event's date) or `YYYY-MM-DD HH:MM`. Changing `date` moves the existing timeline with the event. `wedding` is merged key by key; its `dances` and `details` lists are replaced. Booking fields (price, status, contacts) are changed through `/bookings/{id}`.\n\n**Required permission:** `api:write-events`",
+        security: [['BearerToken' => []]],
+        requestBody: new OA\RequestBody(required: true, content: new OA\JsonContent(ref: '#/components/schemas/EventWriteBody')),
+        tags: ['Events'],
+        parameters: [
+            new OA\Parameter(name: 'id', in: 'path', required: true, description: 'Event ID', schema: new OA\Schema(type: 'integer', example: 101)),
+        ],
+        responses: [
+            new OA\Response(
+                response: 200,
+                description: 'Event updated',
+                content: new OA\JsonContent(properties: [
+                    new OA\Property(property: 'success', type: 'boolean', example: true),
+                    new OA\Property(property: 'message', type: 'string', example: 'Event updated successfully'),
+                    new OA\Property(property: 'event', ref: '#/components/schemas/EventDetail'),
+                ]),
+            ),
+            new OA\Response(response: 401, description: 'Unauthorized', content: new OA\JsonContent(ref: '#/components/schemas/ErrorUnauthorized')),
+            new OA\Response(response: 403, description: 'Forbidden', content: new OA\JsonContent(ref: '#/components/schemas/ErrorForbidden')),
+            new OA\Response(response: 404, description: 'Not Found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorNotFound')),
+            new OA\Response(response: 422, description: 'Validation failed', content: new OA\JsonContent(ref: '#/components/schemas/ErrorValidation')),
+        ],
+    )]
+    public function update(Request $request, $id, BandEventsQuery $eventsQuery, BandEventsService $events)
+    {
+        $band = $request->input('authenticated_band');
+
+        $event = $eventsQuery->find($band, $id);
+
+        if (!$event) {
+            return response()->json([
+                'error' => 'Not Found',
+                'message' => 'Event not found or does not belong to your band',
+            ], 404);
+        }
+
+        $event = $events->update($event, $request->validate(BandEventsService::updateRules()));
+
+        return response()->json([
+            'success' => true,
+            'message' => 'Event updated successfully',
+            'event' => $eventsQuery->formatDetail($event),
+        ]);
     }
 }

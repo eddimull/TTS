@@ -19,6 +19,7 @@ info:
     | `api:read-bookings` | `GET /booked-dates`, `GET /bookings`, `GET /bookings/{id}` |
     | `api:write-bookings` | `POST /bookings`, `PUT /bookings/{id}`, `PATCH /bookings/{id}`, `DELETE /bookings/{id}`, `POST /bookings/{id}/contacts` |
     | `api:read-events` | `GET /events` |
+    | `api:write-events` | `PATCH /events/{id}` |
     | `api:read-pricing` | `POST /price-estimate` |
 
     ## Date Filtering
@@ -355,6 +356,198 @@ components:
         after:
           type: string
           format: date
+
+    # ── Event write / detail ──────────────────────────────────────────────────
+    EventWriteBody:
+      type: object
+      properties:
+        title:
+          type: string
+          maxLength: 255
+          example: Smith Wedding Reception
+        date:
+          type: string
+          format: date
+          example: '2025-06-14'
+          description: The existing timeline moves with the event
+        start_time:
+          type: string
+          description: HH:MM 24-hour format
+          example: '18:00'
+        end_time:
+          type: string
+          description: HH:MM 24-hour format; null clears it
+          example: '23:00'
+          nullable: true
+        venue_name:
+          type: string
+          maxLength: 255
+          example: Grand Ballroom
+          nullable: true
+        venue_address:
+          type: string
+          example: 123 Main St, Nashville, TN 37201
+          nullable: true
+        notes:
+          type: string
+          nullable: true
+        attire:
+          type: string
+          maxLength: 255
+          example: All black, jackets
+          nullable: true
+        is_public:
+          type: boolean
+          description: Show on the band's public calendar
+        outside:
+          type: boolean
+        backline_provided:
+          type: boolean
+        production_needed:
+          type: boolean
+        timeline:
+          type: array
+          maxItems: 50
+          items:
+            type: object
+            required:
+            - title
+            properties:
+              title:
+                type: string
+                maxLength: 255
+                example: Load In
+              time:
+                type: string
+                nullable: true
+                description: '`HH:MM` (on the event''s date) or `YYYY-MM-DD HH:MM`; null when not set yet'
+                example: 2025-06-14 14:00
+          description: Replaces the whole timeline
+        wedding:
+          type: object
+          properties:
+            onsite:
+              type: boolean
+              nullable: true
+              description: Ceremony is at the reception venue
+            colors:
+              type: string
+              maxLength: 1000
+              nullable: true
+              example: Sage and ivory
+            dances:
+              type: array
+              items:
+                type: object
+                required:
+                - title
+                properties:
+                  title:
+                    type: string
+                    maxLength: 100
+                  data:
+                    type: string
+                    maxLength: 5000
+                    nullable: true
+              description: Replaces the existing list
+            details:
+              type: array
+              items:
+                type: object
+                required:
+                - title
+                properties:
+                  title:
+                    type: string
+                    maxLength: 1000
+                  data:
+                    type: string
+                    maxLength: 5000
+                    nullable: true
+              description: Question/answer pairs; replaces the existing list
+          description: Merged key by key
+
+    EventDetail:
+      allOf:
+      - $ref: '#/components/schemas/Event'
+      - type: object
+        properties:
+          start_time:
+            type: string
+            example: '18:00'
+            nullable: true
+          end_time:
+            type: string
+            example: '23:00'
+            nullable: true
+          attire:
+            type: string
+            nullable: true
+          outside:
+            type: boolean
+            nullable: true
+          backline_provided:
+            type: boolean
+            nullable: true
+          production_needed:
+            type: boolean
+            nullable: true
+          timeline:
+            type: array
+            items:
+              type: object
+              required:
+              - title
+              properties:
+                title:
+                  type: string
+                  maxLength: 255
+                  example: Load In
+                time:
+                  type: string
+                  nullable: true
+                  description: '`HH:MM` (on the event''s date) or `YYYY-MM-DD HH:MM`; null when not set yet'
+                  example: 2025-06-14 14:00
+          wedding:
+            type: object
+            nullable: true
+            properties:
+              onsite:
+                type: boolean
+                nullable: true
+                description: Ceremony is at the reception venue
+              colors:
+                type: string
+              dances:
+                type: array
+                items:
+                  type: object
+                  required:
+                  - title
+                  properties:
+                    title:
+                      type: string
+                      maxLength: 100
+                    data:
+                      type: string
+                      maxLength: 5000
+                      nullable: true
+                description: Replaces the existing list
+              details:
+                type: array
+                items:
+                  type: object
+                  required:
+                  - title
+                  properties:
+                    title:
+                      type: string
+                      maxLength: 1000
+                    data:
+                      type: string
+                      maxLength: 5000
+                      nullable: true
+                description: Question/answer pairs; replaces the existing list
 
     # ── Error responses ───────────────────────────────────────────────────────
     ErrorUnauthorized:
@@ -1006,6 +1199,59 @@ paths:
         "404":
           $ref: '#/components/responses/NotFound'
         "422":
+          $ref: '#/components/responses/UnprocessableEntity'
+
+  # ── /events/{id} ───────────────────────────────────────────────────────────
+  /events/{id}:
+    patch:
+      tags:
+      - Events
+      summary: Partially update an event
+      description: 'Partial update of one of the band''s events (from a booking or a legacy band event): send only the fields you want to change. `null` clears `end_time`, `notes`, `venue_name`, `venue_address` and `attire`.
+
+
+        `timeline` replaces the whole timeline; an entry''s `time` is `HH:MM` (on the event''s date) or `YYYY-MM-DD HH:MM`. Changing `date` moves the existing timeline with the event. `wedding` is merged key by key; its `dances` and `details` lists are replaced. Booking fields (price, status, contacts) are changed through `/bookings/{id}`.
+
+
+        **Required permission:** `api:write-events`'
+      operationId: updateEvent
+      parameters:
+      - name: id
+        in: path
+        description: Event ID
+        required: true
+        schema:
+          type: integer
+          example: 101
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/EventWriteBody'
+      responses:
+        '200':
+          description: Event updated
+          content:
+            application/json:
+              schema:
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  message:
+                    type: string
+                    example: Event updated successfully
+                  event:
+                    $ref: '#/components/schemas/EventDetail'
+                type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '422':
           $ref: '#/components/responses/UnprocessableEntity'
 
   # ── /price-estimate ────────────────────────────────────────────────────────

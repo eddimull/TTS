@@ -6,22 +6,16 @@ use App\Models\BandEvents;
 use App\Models\Bands;
 use App\Models\Bookings;
 use App\Models\Events;
-use App\Services\Mobile\EventDataService;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 
 /**
  * A band's events — from bookings and legacy band events (polymorphic) — in
  * the developer API's `/events` row shape. Shared by the REST endpoint and the
- * MCP event tools (`list_events`, `get_event`, `update_event`).
+ * MCP event tools. Writes live in {@see BandEventsService}.
  */
 class BandEventsQuery
 {
-    public function __construct(
-        private EventDataService $eventData,
-    ) {}
-
     /**
      * @param  array<string, mixed>  $filters  validated {@see DateFilters::rules()} input
      * @return Collection<int, array<string, mixed>>
@@ -106,20 +100,45 @@ class BandEventsQuery
 
     /**
      * One event in full: the {@see format()} row plus its end time and the
-     * details kept in additional_data (timeline, attire, outdoor/backline/
-     * production flags, lodging, performance and wedding details).
+     * details the web and mobile editors keep in additional_data. This is the
+     * shape {@see BandEventsService::update()} accepts back.
      *
      * @return array<string, mixed>
      */
     public function formatDetail(Events $event): array
     {
-        $details = $this->eventData->parseAdditionalData($event->additional_data);
+        $data = $event->additional_data;
+        $flag = fn (string $key) => isset($data->$key) ? (bool) $data->$key : null;
+        $titled = fn ($items) => collect(is_array($items) ? $items : [])
+            ->map(fn ($item) => ['title' => (string) ($item->title ?? ''), 'data' => $item->data ?? null])
+            ->values()
+            ->all();
+
+        $wedding = null;
+        if (isset($data->wedding) && is_object($data->wedding)) {
+            $w = $data->wedding;
+            $wedding = [
+                'onsite' => isset($w->onsite) ? (bool) $w->onsite : null,
+                'colors' => isset($w->colors) && is_scalar($w->colors) ? (string) $w->colors : '',
+                'dances' => $titled($w->dances ?? []),
+                'details' => $titled($w->details ?? []),
+            ];
+        }
 
         return [
             ...$this->format($event),
+            'start_time' => $event->start_time?->format('H:i'),
             'end_time' => $event->end_time?->format('H:i'),
-            // format() already derives is_public as a strict boolean.
-            ...Arr::except($details, ['is_public']),
+            'attire' => ! empty($data->attire) && is_string($data->attire) ? trim(strip_tags($data->attire)) : null,
+            'outside' => $flag('outside'),
+            'backline_provided' => $flag('backline_provided'),
+            'production_needed' => $flag('production_needed'),
+            'timeline' => collect(isset($data->times) && is_array($data->times) ? $data->times : [])
+                ->map(fn ($entry) => ['title' => (string) ($entry->title ?? ''), 'time' => $entry->time ?? null])
+                ->sortBy(fn (array $entry) => $entry['time'] ?? '9999') // untimed entries last
+                ->values()
+                ->all(),
+            'wedding' => $wedding,
         ];
     }
 }

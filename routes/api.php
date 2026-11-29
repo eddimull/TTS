@@ -541,6 +541,11 @@ Route::middleware(['band.api'])->group(function () {
         ->middleware('api.permission:api:read-events')
         ->name('api.events.index');
 
+    // Events - Write
+    Route::patch('/events/{id}', [EventsController::class, 'update'])
+        ->middleware('api.permission:api:write-events')
+        ->name('api.events.patch');
+
     // Bookings - Read
     Route::get('/bookings', [BookingsController::class, 'index'])
         ->middleware('api.permission:api:read-bookings')

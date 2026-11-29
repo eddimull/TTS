@@ -2,14 +2,10 @@
 
 namespace App\Mcp\Tools;
 
-use App\Http\Requests\Mobile\UpdateEventRequest;
-use App\Models\Events;
 use App\Services\BandApi\BandEventsQuery;
-use App\Services\Mobile\EventDataService;
+use App\Services\BandApi\BandEventsService;
 use Illuminate\Contracts\JsonSchema\JsonSchema;
-use Illuminate\Http\Request as HttpRequest;
 use Illuminate\Support\Arr;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
 use Laravel\Mcp\Request;
 use Laravel\Mcp\Response;
@@ -22,27 +18,22 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 #[Name('update_event')]
 #[Title('Update an event')]
 #[Description(<<<'TEXT'
-Updates one of the band's events (a booking's gig or a band event) the same way the TTS mobile app's event editor does. Send only the fields to change; call get_event first to see the current values.
+Updates one of the band's events (a booking's gig or a band event). Send only the fields to change; call get_event first to see the current values. Same rules as the developer API's PATCH /events/{id}. Requires events:write.
 
 - `timeline` REPLACES the whole timeline: to add, change or remove one entry, send the full list from get_event with your edit. An entry's `time` is "HH:MM" on the event's date, or "YYYY-MM-DD HH:MM" for another day (e.g. an end time after midnight); null means no time yet.
 - Changing `date` moves the existing timeline with it. Changing `start_time`/`end_time` does not change the timeline; update its entries too if they should follow.
 - `wedding` fields are merged: only the ones you send change. `dances` and `details` each replace their whole list.
-- Booking price, status and contacts are booking fields: use update_booking. Requires events:write.
+- Booking price, status and contacts are booking fields: use update_booking.
 TEXT)]
 #[IsDestructive(false)]
 #[IsIdempotent]
 class UpdateEvent extends BandTool
 {
-    /** Fields that may be explicitly cleared with null; other nulls mean "unchanged". */
-    private const CLEARABLE = ['notes', 'venue_name', 'venue_address', 'attire', 'end_time'];
-
     /** Every field this tool can change. */
     private const FIELDS = [
         'title', 'date', 'start_time', 'end_time', 'notes', 'venue_name', 'venue_address',
         'attire', 'is_public', 'outside', 'backline_provided', 'production_needed', 'timeline', 'wedding',
     ];
-
-    private const MAX_TIMELINE_ENTRIES = 50;
 
     public function schema(JsonSchema $schema): array
     {
@@ -59,7 +50,7 @@ class UpdateEvent extends BandTool
             'start_time' => $schema->string()->pattern('^\d{2}:\d{2}$')->description('Start time, 24-hour HH:MM.'),
             'end_time' => $schema->string()->pattern('^\d{2}:\d{2}$')->nullable()->description('End time, 24-hour HH:MM (null clears it). Earlier than start_time means it ends after midnight.'),
             'venue_name' => $schema->string()->max(255)->nullable()->description('Venue name (null clears it).'),
-            'venue_address' => $schema->string()->max(255)->nullable()->description('Venue address (null clears it).'),
+            'venue_address' => $schema->string()->nullable()->description('Venue address (null clears it).'),
             'notes' => $schema->string()->nullable()->description('Event notes shown to the band (null clears them). Replaces the existing notes: to add to them, send the old notes plus your addition.'),
             'attire' => $schema->string()->max(255)->nullable()->description('What the band wears, e.g. "All black, jackets" (null clears it).'),
             'is_public' => $schema->boolean()->description('Show the event on the band\'s public calendar.'),
@@ -71,7 +62,7 @@ class UpdateEvent extends BandTool
                     'title' => $schema->string()->max(255)->description('What happens, e.g. "Load In", "Soundcheck", "Grand Entrance".')->required(),
                     'time' => $schema->string()->pattern('^(\d{4}-\d{2}-\d{2} )?\d{2}:\d{2}$')->nullable()->description('"HH:MM" on the event\'s date, or "YYYY-MM-DD HH:MM"; null if not set yet.'),
                 ]))
-                ->max(self::MAX_TIMELINE_ENTRIES)
+                ->max(BandEventsService::MAX_TIMELINE_ENTRIES)
                 ->description('The complete timeline; replaces the existing one.'),
             'wedding' => $schema->object([
                 'onsite' => $schema->boolean()->nullable()->description('Ceremony is at the reception venue.'),
@@ -86,7 +77,7 @@ class UpdateEvent extends BandTool
         ];
     }
 
-    public function handle(Request $request, BandEventsQuery $events, EventDataService $eventData): Response
+    public function handle(Request $request, BandEventsQuery $events, BandEventsService $service): Response
     {
         $band = $this->band($request);
         if ($band instanceof Response) {
@@ -101,52 +92,20 @@ class UpdateEvent extends BandTool
             return Response::error("Event {$request->get('event_id')} not found in {$band->name}.");
         }
 
-        // Drop "unchanged" nulls before validating: the mobile editor's rules
-        // (e.g. `sometimes|string`) reject a null that only means "leave it".
-        $validated = Arr::only(
-            Validator::validate($this->withoutUnchangedNulls(Arr::only($request->all(), self::FIELDS)), $this->rules()),
-            self::FIELDS,
-        );
+        // Drop "unchanged" nulls before validating: the shared rules reject a
+        // null for a field that can't be cleared.
+        $arguments = $this->withoutUnchangedNulls(Arr::only($request->all(), self::FIELDS));
 
-        if ($validated === []) {
+        if ($arguments === []) {
             return Response::error('Nothing to update: pass at least one field to change.');
         }
 
-        // Apply the timeline after any date change: the date change re-anchors
-        // the existing timeline, and new entries are anchored to the final date.
-        $timeline = Arr::pull($validated, 'timeline');
-
-        DB::transaction(function () use ($eventData, $event, $validated, $timeline) {
-            if ($validated !== []) {
-                $eventData->updateEvent($event, new HttpRequest($validated));
-            }
-
-            if ($timeline !== null) {
-                $eventData->updateEvent($event, new HttpRequest(['timeline' => $this->anchorTimeline($event, $timeline)]));
-            }
-        });
+        $event = $service->update($event, Validator::validate($arguments, BandEventsService::updateRules()));
 
         return $this->json([
             'message' => 'Event updated successfully',
-            'event' => $events->formatDetail($event->refresh()),
+            'event' => $events->formatDetail($event),
         ]);
-    }
-
-    /**
-     * The mobile event editor's rules, minus fields this tool doesn't expose,
-     * with stricter timeline times.
-     *
-     * @return array<string, mixed>
-     */
-    private function rules(): array
-    {
-        $rules = Arr::except((new UpdateEventRequest())->rules(), ['price', 'lodging', 'lodging.*.title', 'lodging.*.type', 'lodging.*.data']);
-
-        return [
-            ...$rules,
-            'timeline' => 'sometimes|array|max:' . self::MAX_TIMELINE_ENTRIES,
-            'timeline.*.time' => ['nullable', 'string', 'regex:/^(\d{4}-\d{2}-\d{2} )?([01]\d|2[0-3]):[0-5]\d$/'],
-        ];
     }
 
     /**
@@ -168,27 +127,8 @@ class UpdateEvent extends BandTool
 
         return array_filter(
             $arguments,
-            fn ($value, string $field) => $value !== null || in_array($field, self::CLEARABLE, true),
+            fn ($value, string $field) => $value !== null || in_array($field, BandEventsService::CLEARABLE, true),
             ARRAY_FILTER_USE_BOTH,
         );
-    }
-
-    /**
-     * Store timeline times as 'Y-m-d H:i' (as generated at booking creation),
-     * anchoring bare "HH:MM" times to the event's date.
-     *
-     * @param  list<array{title: string, time?: string|null}>  $timeline
-     * @return list<array{title: string, time: string|null}>
-     */
-    private function anchorTimeline(Events $event, array $timeline): array
-    {
-        $date = $event->date->format('Y-m-d');
-
-        return array_map(fn (array $entry) => [
-            'title' => $entry['title'],
-            'time' => isset($entry['time']) && preg_match('/^\d{2}:\d{2}$/', $entry['time'])
-                ? "{$date} {$entry['time']}"
-                : ($entry['time'] ?? null),
-        ], $timeline);
     }
 }
