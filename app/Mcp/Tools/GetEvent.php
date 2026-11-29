@@ -14,7 +14,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsReadOnly;
 
 #[Name('get_event')]
 #[Title('Get an event')]
-#[Description('Gets one of the band\'s events by id (from list_events, or a booking\'s events in get_booking) with all of its details: date, start/end time, venue, notes, the timeline (load in, soundcheck, ceremony, ...; times are "YYYY-MM-DD HH:MM"), attire, outside/backline_provided/production_needed flags and wedding details (onsite, dances, colors, details). Same data as the developer API\'s GET /events/{id}. Requires events:read.')]
+#[Description('Gets one of the band\'s events by id (from list_events, or a booking\'s events in get_booking) with all of its details: date, start/end time, venue, notes, the timeline (load in, soundcheck, ceremony, ...; times are "YYYY-MM-DD HH:MM", or "HH:MM" on the event\'s date for older entries, or null when not set; the same formats update_event accepts), attire, outside/backline_provided/production_needed flags and wedding details (onsite, dances, colors, details). Same data as the developer API\'s GET /events/{id}. Requires events:read.')]
 #[IsReadOnly]
 #[IsIdempotent]
 class GetEvent extends BandTool

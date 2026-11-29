@@ -2,6 +2,7 @@
 
 namespace App\Services\BandApi;
 
+use App\Models\BandEvents;
 use App\Models\Events;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
@@ -234,6 +235,8 @@ class BandEventsService
             $additionalData->wedding->onsite = $wedding['onsite'] === null ? null : (bool) $wedding['onsite'];
         }
 
+        // Stored (and read back) as a string, as the web and mobile editors
+        // do: null and "" both clear the colors.
         if (array_key_exists('colors', $wedding)) {
             $additionalData->wedding->colors = (string) ($wedding['colors'] ?? '');
         }
@@ -260,7 +263,8 @@ class BandEventsService
         $eventable = $event->eventable;
         $venue = Arr::only($validated, ['venue_name', 'venue_address']);
 
-        if (! $eventable || $venue === []) {
+        // Only legacy band events: a booking's venue lives on its events.
+        if (! $eventable instanceof BandEvents || $venue === []) {
             return;
         }
 

@@ -437,6 +437,7 @@ components:
               maxLength: 1000
               nullable: true
               example: Sage and ivory
+              description: null or an empty string clears the colors
             dances:
               type: array
               items:
@@ -520,6 +521,8 @@ components:
                 description: Ceremony is at the reception venue
               colors:
                 type: string
+                maxLength: 1000
+                description: Empty string when not set
               dances:
                 type: array
                 items:

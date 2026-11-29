@@ -221,6 +221,14 @@ class EventsApiTest extends TestCase
         $this->assertSame('', $event->fresh()->resolved_venue_name);
     }
 
+    public function test_clearing_wedding_colors_with_null_reads_back_as_empty(): void
+    {
+        $this->patchEvent($this->event->id, ['wedding' => ['colors' => null]])
+            ->assertOk()
+            ->assertJsonPath('event.wedding.colors', '')
+            ->assertJsonPath('event.wedding.onsite', true);
+    }
+
     public function test_validation(): void
     {
         $this->patchEvent($this->event->id, ['title' => null])->assertStatus(422)->assertJsonValidationErrors('title');

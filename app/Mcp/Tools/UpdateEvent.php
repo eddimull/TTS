@@ -66,7 +66,7 @@ class UpdateEvent extends BandTool
                 ->description('The complete timeline; replaces the existing one.'),
             'wedding' => $schema->object([
                 'onsite' => $schema->boolean()->nullable()->description('Ceremony is at the reception venue.'),
-                'colors' => $schema->string()->max(1000)->nullable()->description('The couple\'s colors ("" clears them).'),
+                'colors' => $schema->string()->max(1000)->nullable()->description('The couple\'s colors ("" clears them; read back as "" when unset).'),
                 'dances' => $schema->array()
                     ->items($titledEntry(100, 'e.g. "First Dance", "Father Daughter Dance".', 'Song, or other details.'))
                     ->description('Special dances and toasts; replaces the existing list.'),
