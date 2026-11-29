@@ -201,6 +201,26 @@ class EventsApiTest extends TestCase
         $this->assertSame('New Hall', $bandEvent->fresh()->venue_name);
     }
 
+    public function test_clearing_a_band_events_venue_reads_as_cleared(): void
+    {
+        $bandEvent = BandEvents::factory()->create(['band_id' => $this->band->id, 'venue_name' => 'Old Hall']);
+        $event = Events::factory()->create([
+            'eventable_type' => BandEvents::class,
+            'eventable_id' => $bandEvent->id,
+            'date' => '2026-12-01',
+            'venue_name' => 'Old Hall',
+        ]);
+
+        $this->patchEvent($event->id, ['venue_name' => null, 'venue_address' => null])
+            ->assertOk()
+            ->assertJsonPath('event.venue_name', null);
+
+        // band_events.venue_name is NOT NULL: mirrored as '' so the event's
+        // resolved venue doesn't fall back to the old name.
+        $this->assertSame('', $bandEvent->fresh()->venue_name);
+        $this->assertSame('', $event->fresh()->resolved_venue_name);
+    }
+
     public function test_validation(): void
     {
         $this->patchEvent($this->event->id, ['title' => null])->assertStatus(422)->assertJsonValidationErrors('title');

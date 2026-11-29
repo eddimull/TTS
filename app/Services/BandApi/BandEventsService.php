@@ -186,7 +186,12 @@ class BandEventsService
             return;
         }
 
-        $mirror = array_filter($venue, fn (string $field) => $eventable->isFillable($field), ARRAY_FILTER_USE_KEY);
+        // A clear is mirrored as '' rather than null: band_events.venue_name
+        // is NOT NULL, and '' still stops the resolved venue falling back.
+        $mirror = array_map(
+            fn ($value) => $value ?? '',
+            array_filter($venue, fn (string $field) => $eventable->isFillable($field), ARRAY_FILTER_USE_KEY),
+        );
 
         if ($mirror !== []) {
             $eventable->update($mirror);
