@@ -308,6 +308,12 @@ class McpOAuthTest extends TestCase
             $this->assertContains('null', (array) $contactProps[$field]['type'], "{$field} should be nullable");
         }
 
+        // update_event treats null as "unchanged": the schema must let clients send it.
+        $eventProps = $toolDefs->firstWhere('name', 'update_event')['inputSchema']['properties'];
+        foreach (['title', 'date', 'start_time', 'is_public', 'outside', 'timeline', 'wedding'] as $field) {
+            $this->assertContains('null', (array) $eventProps[$field]['type'], "{$field} should be nullable");
+        }
+
         $result = $this->mcp($tokens['access_token'], 'tools/call', ['name' => 'list_bands', 'arguments' => (object) []], 3)
             ->assertOk()
             ->json('result');

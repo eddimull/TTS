@@ -25,7 +25,8 @@ Updates one of the band's events (a booking's gig or a band event). Send only th
 - `wedding` fields are merged: only the ones you send change. `dances` and `details` each replace their whole list.
 - Booking price, status and contacts are booking fields: use update_booking.
 TEXT)]
-#[IsDestructive(false)]
+// Overwrites and clears fields and replaces the timeline: not additive-only.
+#[IsDestructive]
 #[IsIdempotent]
 class UpdateEvent extends BandTool
 {
@@ -45,35 +46,36 @@ class UpdateEvent extends BandTool
         return [
             'band_id' => $this->bandIdSchema($schema),
             'event_id' => $schema->integer()->description('Event id (from list_events or get_booking).')->required(),
-            'title' => $schema->string()->max(255)->description('Event title.'),
-            'date' => $schema->string()->format('date')->description('Event date, YYYY-MM-DD. The timeline moves with it.'),
-            'start_time' => $schema->string()->pattern('^\d{2}:\d{2}$')->description('Start time, 24-hour HH:MM.'),
+            'title' => $schema->string()->max(255)->nullable()->description('Event title (null leaves it unchanged).'),
+            'date' => $schema->string()->format('date')->nullable()->description('Event date, YYYY-MM-DD. The timeline moves with it. Null leaves it unchanged.'),
+            'start_time' => $schema->string()->pattern('^\d{2}:\d{2}$')->nullable()->description('Start time, 24-hour HH:MM (null leaves it unchanged).'),
             'end_time' => $schema->string()->pattern('^\d{2}:\d{2}$')->nullable()->description('End time, 24-hour HH:MM (null clears it). Earlier than start_time means it ends after midnight.'),
             'venue_name' => $schema->string()->max(255)->nullable()->description('Venue name (null clears it).'),
             'venue_address' => $schema->string()->max(255)->nullable()->description('Venue address (null clears it).'),
             'notes' => $schema->string()->max(BandEventsService::MAX_NOTES_LENGTH)->nullable()->description('Event notes shown to the band (null clears them). Replaces the existing notes: to add to them, send the old notes plus your addition.'),
             'attire' => $schema->string()->max(255)->nullable()->description('What the band wears, e.g. "All black, jackets" (null clears it).'),
-            'is_public' => $schema->boolean()->description('Show the event on the band\'s public calendar.'),
-            'outside' => $schema->boolean()->description('The performance is outdoors.'),
-            'backline_provided' => $schema->boolean()->description('The venue/client provides the backline.'),
-            'production_needed' => $schema->boolean()->description('The band must bring production (sound/lights).'),
+            'is_public' => $schema->boolean()->nullable()->description('Show the event on the band\'s public calendar (null leaves it unchanged).'),
+            'outside' => $schema->boolean()->nullable()->description('The performance is outdoors (null leaves it unchanged).'),
+            'backline_provided' => $schema->boolean()->nullable()->description('The venue/client provides the backline (null leaves it unchanged).'),
+            'production_needed' => $schema->boolean()->nullable()->description('The band must bring production (sound/lights) (null leaves it unchanged).'),
             'timeline' => $schema->array()
                 ->items($schema->object([
                     'title' => $schema->string()->max(255)->description('What happens, e.g. "Load In", "Soundcheck", "Grand Entrance".')->required(),
                     'time' => $schema->string()->pattern('^(\d{4}-\d{2}-\d{2} )?\d{2}:\d{2}$')->nullable()->description('"HH:MM" on the event\'s date, or "YYYY-MM-DD HH:MM"; null if not set yet.'),
                 ]))
                 ->max(BandEventsService::MAX_TIMELINE_ENTRIES)
-                ->description('The complete timeline; replaces the existing one.'),
+                ->nullable()
+                ->description('The complete timeline; replaces the existing one. [] clears it; null leaves it unchanged.'),
             'wedding' => $schema->object([
-                'onsite' => $schema->boolean()->nullable()->description('Ceremony is at the reception venue.'),
-                'colors' => $schema->string()->max(1000)->nullable()->description('The couple\'s colors ("" clears them; read back as "" when unset).'),
+                'onsite' => $schema->boolean()->nullable()->description('Ceremony is at the reception venue (null leaves it unchanged).'),
+                'colors' => $schema->string()->max(1000)->nullable()->description('The couple\'s colors ("" clears them, null leaves them unchanged; read back as "" when unset).'),
                 'dances' => $schema->array()
                     ->items($titledEntry(100, 'e.g. "First Dance", "Father Daughter Dance".', 'Song, or other details.'))
                     ->description('Special dances and toasts; replaces the existing list.'),
                 'details' => $schema->array()
                     ->items($titledEntry(1000, 'The question or topic.', 'The answer.'))
                     ->description('Other wedding details as question/answer pairs; replaces the existing list.'),
-            ])->description('Wedding details; only the fields sent change.'),
+            ])->nullable()->description('Wedding details; only the fields sent change. Null leaves them unchanged.'),
         ];
     }
 

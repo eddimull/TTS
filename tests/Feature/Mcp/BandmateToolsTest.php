@@ -805,6 +805,7 @@ class BandmateToolsTest extends TestCase
     {
         $this->assertSame(['destructiveHint' => true], app(DeleteBooking::class)->toArray()['annotations']);
         $this->assertSame(['destructiveHint' => false], app(CreateBooking::class)->toArray()['annotations']);
+        $this->assertSame(['destructiveHint' => true, 'idempotentHint' => true], app(UpdateEvent::class)->toArray()['annotations']);
         $this->assertSame(['readOnlyHint' => true, 'idempotentHint' => true], app(ListBookings::class)->toArray()['annotations']);
         $this->assertSame('delete_booking', app(DeleteBooking::class)->name());
     }

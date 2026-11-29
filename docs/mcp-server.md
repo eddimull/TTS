@@ -77,8 +77,10 @@ How the tools differ from the REST endpoints:
 * Tool arguments may carry explicit `null`s. Null date filters are ignored. In `update_booking`,
   `null` clears only `notes`, `venue_name` and `venue_address`; other null fields stay unchanged.
 * In `update_event`, `null` clears only `end_time`, `notes`, `venue_name`, `venue_address` and
-  `attire`; other null fields (including ones inside `wedding`) stay unchanged. REST rejects a
-  null for a field that can't be cleared.
+  `attire`; other null fields (including ones inside `wedding`) stay unchanged, and the tool's
+  schema marks them nullable so clients may send them. REST clears the same five fields with
+  `null`, plus `wedding.onsite` (back to unknown) and `wedding.colors` (stored as `""`); it
+  rejects `null` for any other field.
 * Bookings created by `create_booking` have the calling user as author. REST uses the band's first
   owner.
 
