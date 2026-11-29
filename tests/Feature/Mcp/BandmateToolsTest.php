@@ -524,6 +524,17 @@ class BandmateToolsTest extends TestCase
         $this->assertSame('18:00', $event->fresh()->start_time->format('H:i'));
     }
 
+    public function test_update_event_rejects_null_bytes_in_timeline_times(): void
+    {
+        $this->asMcp($this->owner, [McpScopes::EVENTS_WRITE]);
+
+        BandmateServer::tool(UpdateEvent::class, [
+            'band_id' => $this->band->id,
+            'event_id' => $this->smithEvent()->id,
+            'timeline' => [['title' => 'Load In', 'time' => "15:00\0"]],
+        ])->assertHasErrors(['timeline.0.time']);
+    }
+
     public function test_update_event_needs_write_events_permission_and_scope(): void
     {
         $event = $this->smithEvent();

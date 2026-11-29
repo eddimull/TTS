@@ -51,7 +51,7 @@ class UpdateEvent extends BandTool
             'end_time' => $schema->string()->pattern('^\d{2}:\d{2}$')->nullable()->description('End time, 24-hour HH:MM (null clears it). Earlier than start_time means it ends after midnight.'),
             'venue_name' => $schema->string()->max(255)->nullable()->description('Venue name (null clears it).'),
             'venue_address' => $schema->string()->max(255)->nullable()->description('Venue address (null clears it).'),
-            'notes' => $schema->string()->nullable()->description('Event notes shown to the band (null clears them). Replaces the existing notes: to add to them, send the old notes plus your addition.'),
+            'notes' => $schema->string()->max(BandEventsService::MAX_NOTES_LENGTH)->nullable()->description('Event notes shown to the band (null clears them). Replaces the existing notes: to add to them, send the old notes plus your addition.'),
             'attire' => $schema->string()->max(255)->nullable()->description('What the band wears, e.g. "All black, jackets" (null clears it).'),
             'is_public' => $schema->boolean()->description('Show the event on the band\'s public calendar.'),
             'outside' => $schema->boolean()->description('The performance is outdoors.'),

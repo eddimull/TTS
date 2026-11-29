@@ -129,7 +129,10 @@ class BandEventsQuery
             ...$this->format($event),
             'start_time' => $event->start_time?->format('H:i'),
             'end_time' => $event->end_time?->format('H:i'),
-            'attire' => ! empty($data->attire) && is_string($data->attire) ? trim(strip_tags($data->attire)) : null,
+            // Plain text: decode entities left by strip_tags() ("Black &amp; white").
+            'attire' => ! empty($data->attire) && is_string($data->attire)
+                ? trim(html_entity_decode(strip_tags($data->attire), ENT_QUOTES | ENT_HTML5, 'UTF-8'))
+                : null,
             'outside' => $flag('outside'),
             'backline_provided' => $flag('backline_provided'),
             'production_needed' => $flag('production_needed'),

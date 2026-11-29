@@ -34,6 +34,9 @@ class BandEventsService
 
     public const MAX_TIMELINE_ENTRIES = 50;
 
+    /** Longest notes accepted, in characters. */
+    public const MAX_NOTES_LENGTH = 65535;
+
     /** Fields the web app renders as HTML (v-html), sanitised before they're stored. */
     private const HTML_FIELDS = ['notes', 'attire'];
 
@@ -46,7 +49,8 @@ class BandEventsService
      */
     public static function isTimelineTime(mixed $value): bool
     {
-        if (! is_string($value)) {
+        // createFromFormat() throws on a null byte rather than returning false.
+        if (! is_string($value) || str_contains($value, "\0")) {
             return false;
         }
 
@@ -73,7 +77,7 @@ class BandEventsService
             'end_time' => 'sometimes|nullable|date_format:H:i',
             'venue_name' => 'sometimes|nullable|string|max:255',
             'venue_address' => 'sometimes|nullable|string|max:255',
-            'notes' => 'sometimes|nullable|string',
+            'notes' => 'sometimes|nullable|string|max:' . self::MAX_NOTES_LENGTH,
             'attire' => 'sometimes|nullable|string|max:255',
             'is_public' => 'sometimes|required|boolean',
             'outside' => 'sometimes|required|boolean',
@@ -119,6 +123,9 @@ class BandEventsService
         $sanitizer ??= new HtmlSanitizer(
             (new HtmlSanitizerConfig())
                 ->allowSafeElements()
+                // The sanitizer silently truncates input over its limit
+                // (20,000 bytes by default); length is bounded by validation.
+                ->withMaxInputLength(-1)
                 ->allowLinkSchemes(['http', 'https', 'mailto', 'tel'])
                 ->allowRelativeLinks(false)
                 ->allowMediaSchemes(['https'])

@@ -391,6 +391,7 @@ components:
           nullable: true
         notes:
           type: string
+          maxLength: 65535
           nullable: true
         attire:
           type: string

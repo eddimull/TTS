@@ -315,6 +315,40 @@ class EventsApiTest extends TestCase
         $this->assertSame('Black & white', $stored->additional_data->attire);
     }
 
+    public function test_null_bytes_in_timeline_times_are_a_validation_error(): void
+    {
+        // Mid-string: a trailing NUL is already removed by TrimStrings.
+        $this->patchEvent($this->event->id, ['timeline' => [['title' => 'Load In', 'time' => '15:0' . "\0" . '0']]])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('timeline.0.time');
+    }
+
+    public function test_long_notes_with_markup_are_kept_whole_and_oversized_notes_rejected(): void
+    {
+        $notes = '<p>' . str_repeat('Load in through the side door. ', 1500) . '</p><p>The end.</p>';
+        $this->assertGreaterThan(20_000, strlen($notes));
+
+        $this->patchEvent($this->event->id, ['notes' => $notes])->assertOk();
+        $this->assertStringEndsWith('<p>The end.</p>', $this->event->fresh()->notes);
+
+        $this->patchEvent($this->event->id, ['notes' => str_repeat('a', 65536)])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('notes');
+    }
+
+    public function test_attire_entities_are_decoded_on_read_and_round_trip(): void
+    {
+        $this->event->update(['additional_data' => ['attire' => '<p>Black &amp; white</p>']]);
+        $token = $this->token(['api:read-events']);
+
+        $attire = $this->withToken($token)->getJson("/api/events/{$this->event->id}")->json('event.attire');
+        $this->assertSame('Black & white', $attire);
+
+        $this->patchEvent($this->event->id, ['attire' => $attire])->assertOk();
+        $this->assertSame('Black & white', $this->event->fresh()->additional_data->attire);
+        $this->withToken($token)->getJson("/api/events/{$this->event->id}")->assertJsonPath('event.attire', 'Black & white');
+    }
+
     public function test_requires_write_events_permission(): void
     {
         $this->patchEvent($this->event->id, ['attire' => 'Shorts'], $this->readToken)->assertForbidden();
