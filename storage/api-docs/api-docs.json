@@ -988,7 +988,7 @@
                     "Events"
                 ],
                 "summary": "Partially update an event",
-                "description": "Partial update of one of the band's events (from a booking or a legacy band event): send only the fields you want to change. `null` clears `end_time`, `notes`, `venue_name`, `venue_address` and `attire`.\n\n`timeline` replaces the whole timeline; an entry's `time` is `HH:MM` (on the event's date) or `YYYY-MM-DD HH:MM`. Changing `date` moves the existing timeline with the event. `wedding` is merged key by key; its `dances` and `details` lists are replaced. Booking fields (price, status, contacts) are changed through `/bookings/{id}`.\n\n**Required permission:** `api:write-events`",
+                "description": "Partial update of one of the band's events (from a booking or a legacy band event): send only the fields you want to change. `null` clears `end_time`, `notes`, `venue_name`, `venue_address` and `attire`.\n\n`timeline` replaces the whole timeline; an entry's `time` is `HH:MM` (on the event's date) or `YYYY-MM-DD HH:MM`. Changing `date` moves the existing timeline with the event. `wedding` is merged key by key; its `dances` and `details` lists are replaced. Booking fields (price, status, contacts) are changed through `/bookings/{id}`. Markup in `notes` and `attire` is sanitised before it is stored (scripts, event handlers, iframes and `javascript:` URLs are removed); plain text is stored as sent.\n\n**Required permission:** `api:write-events`",
                 "operationId": "updateEvent",
                 "parameters": [
                     {

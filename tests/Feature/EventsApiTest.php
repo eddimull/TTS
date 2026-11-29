@@ -288,6 +288,33 @@ class EventsApiTest extends TestCase
         $this->assertStringContainsString('TBD - Bouquet Toss', $description);
     }
 
+    public function test_notes_and_attire_are_sanitised_before_they_are_stored(): void
+    {
+        $event = $this->patchEvent($this->event->id, [
+            'notes' => '<p>Load in <b>early</b></p><script>alert(1)</script><img src=x onerror="alert(2)"><a href="javascript:alert(3)">x</a>',
+            'attire' => '<span onclick="alert(4)">All black</span>',
+        ])->assertOk()->json('event');
+
+        $stored = $this->event->fresh();
+        foreach ([$stored->notes, $stored->additional_data->attire, $event['notes']] as $html) {
+            $this->assertStringNotContainsStringIgnoringCase('script', $html);
+            $this->assertStringNotContainsStringIgnoringCase('onerror', $html);
+            $this->assertStringNotContainsStringIgnoringCase('onclick', $html);
+            $this->assertStringNotContainsStringIgnoringCase('javascript:', $html);
+        }
+        $this->assertStringContainsString('<p>Load in <b>early</b></p>', $stored->notes);
+        $this->assertSame('<span>All black</span>', $stored->additional_data->attire);
+    }
+
+    public function test_plain_text_notes_are_stored_unchanged(): void
+    {
+        $this->patchEvent($this->event->id, ['notes' => "Tom & Jerry <3\nPark in back", 'attire' => 'Black & white'])->assertOk();
+
+        $stored = $this->event->fresh();
+        $this->assertSame("Tom & Jerry <3\nPark in back", $stored->notes);
+        $this->assertSame('Black & white', $stored->additional_data->attire);
+    }
+
     public function test_requires_write_events_permission(): void
     {
         $this->patchEvent($this->event->id, ['attire' => 'Shorts'], $this->readToken)->assertForbidden();

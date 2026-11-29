@@ -426,6 +426,20 @@ class BandmateToolsTest extends TestCase
         $this->assertSame('All white', $event->additional_data->attire);
     }
 
+    public function test_update_event_sanitises_html_from_the_model(): void
+    {
+        $event = $this->smithEvent();
+        $this->asMcp($this->owner, [McpScopes::EVENTS_WRITE]);
+
+        $this->toolJson(BandmateServer::tool(UpdateEvent::class, [
+            'band_id' => $this->band->id,
+            'event_id' => $event->id,
+            'notes' => 'Client says: <img src=x onerror="fetch(\'//evil\')">see you then',
+        ]));
+
+        $this->assertSame('Client says: <img />see you then', $event->fresh()->notes);
+    }
+
     public function test_update_event_replaces_the_timeline_anchoring_bare_times(): void
     {
         $event = $this->smithEvent();

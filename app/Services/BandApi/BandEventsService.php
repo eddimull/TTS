@@ -5,6 +5,8 @@ namespace App\Services\BandApi;
 use App\Models\Events;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
+use Symfony\Component\HtmlSanitizer\HtmlSanitizer;
+use Symfony\Component\HtmlSanitizer\HtmlSanitizerConfig;
 
 /**
  * Event writes in the developer API's shape, shared by the REST endpoint
@@ -31,6 +33,9 @@ class BandEventsService
     public const CLEARABLE = ['end_time', 'notes', 'venue_name', 'venue_address', 'attire'];
 
     public const MAX_TIMELINE_ENTRIES = 50;
+
+    /** Fields the web app renders as HTML (v-html), sanitised before they're stored. */
+    private const HTML_FIELDS = ['notes', 'attire'];
 
     /** A timeline entry's time: "HH:MM" (on the event's date) or "YYYY-MM-DD HH:MM". */
     private const TIMELINE_TIME_FORMATS = ['H:i', 'Y-m-d H:i'];
@@ -95,6 +100,36 @@ class BandEventsService
     }
 
     /**
+     * Make notes/attire safe to render as HTML: the web app shows them with
+     * v-html, and API and MCP input may carry text copied from client emails.
+     * Formatting (paragraphs, lists, bold, http(s)/mailto/tel links) is kept;
+     * scripts, event handlers, styles, iframes and javascript: URLs are not.
+     *
+     * Text without markup is returned unchanged rather than entity-encoded,
+     * since the mobile app shows these fields as plain text ("Tom & Jerry"
+     * must not become "Tom &amp; Jerry").
+     */
+    public static function sanitizeHtml(string $value): string
+    {
+        if (! preg_match('/<[a-z!\/?]/i', $value)) {
+            return $value;
+        }
+
+        static $sanitizer;
+        $sanitizer ??= new HtmlSanitizer(
+            (new HtmlSanitizerConfig())
+                ->allowSafeElements()
+                ->allowLinkSchemes(['http', 'https', 'mailto', 'tel'])
+                ->allowRelativeLinks(false)
+                ->allowMediaSchemes(['https'])
+                ->allowRelativeMedias(false)
+                ->forceAttribute('a', 'rel', 'noopener noreferrer'),
+        );
+
+        return trim($sanitizer->sanitize($value));
+    }
+
+    /**
      * Apply a validated {@see updateRules()} payload; only the keys present
      * change. `timeline` replaces the whole list, `wedding` is merged key by
      * key (its `dances`/`details` lists are replaced). A date change moves the
@@ -106,6 +141,12 @@ class BandEventsService
     public function update(Events $event, array $validated): Events
     {
         $validated = Arr::only($validated, array_keys(self::updateRules()));
+
+        foreach (self::HTML_FIELDS as $field) {
+            if (isset($validated[$field])) {
+                $validated[$field] = self::sanitizeHtml($validated[$field]);
+            }
+        }
 
         return DB::transaction(function () use ($event, $validated) {
             // additional_data is read, merged and written back whole: re-read

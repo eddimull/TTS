@@ -101,6 +101,10 @@ Event updates (`update_event` and `PATCH /api/events/{id}`) go through
 and bare `HH:MM` times are stored as `Y-m-d H:i` on the event's date; a date change moves the
 existing timeline with the event. `wedding` is merged key by key. A band event's own venue columns
 are kept in step with the event's, as the mobile editor does.
+`notes` and `attire` are rendered as HTML by the web app, so input containing markup is sanitised
+with `symfony/html-sanitizer` before it is stored: formatting and http(s)/mailto/tel links are
+kept; scripts, event handlers, styles, iframes and `javascript:` URLs are removed. Plain text is
+stored unchanged.
 
 The REST controllers and the tools share their query, validation and formatting code
 (`App\Services\BandApi\*`, `PriceEstimatorService`). `tests/Feature/DeveloperApiResponseSnapshotTest`
