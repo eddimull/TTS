@@ -448,7 +448,7 @@ class BandmateToolsTest extends TestCase
             ['title' => 'Grand Entrance', 'time' => '2026-11-14 19:15'],
             ['title' => 'Last Call', 'time' => '2026-11-15 00:30'],
             ['title' => 'Bouquet Toss', 'time' => null],
-        ], collect($event->fresh()->additional_data->times)->map(fn ($t) => (array) $t)->all());
+        ], collect($event->fresh()->additional_data->times)->map(fn ($t) => ['title' => $t->title, 'time' => $t->time])->all());
         $this->assertCount(4, $data['event']['timeline']);
     }
 

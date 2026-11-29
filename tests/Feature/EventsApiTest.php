@@ -235,6 +235,59 @@ class EventsApiTest extends TestCase
         $this->assertSame('Suits', $this->event->fresh()->additional_data->attire);
     }
 
+    public function test_validation_checks_real_timeline_times_and_venue_address_length(): void
+    {
+        foreach (['2026-02-30 14:00', '24:00', '2026-11-14 9:00', '2026-11-14T14:00'] as $bad) {
+            $this->patchEvent($this->event->id, ['timeline' => [['title' => 'Load In', 'time' => $bad]]])
+                ->assertStatus(422)
+                ->assertJsonValidationErrors('timeline.0.time');
+        }
+
+        $this->patchEvent($this->event->id, ['venue_address' => str_repeat('a', 256)])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors('venue_address');
+
+        $this->assertSame('1 Old St', $this->event->fresh()->venue_address);
+    }
+
+    public function test_legacy_timeline_times_read_back_in_a_form_patch_accepts(): void
+    {
+        $this->event->update(['additional_data' => ['times' => [
+            ['title' => 'Load In', 'time' => '2026-11-14T14:00'],
+            ['title' => 'Soundcheck', 'time' => '2026-11-14 16:00:00'],
+            ['title' => 'Ceremony', 'time' => 'TBD'],
+        ]]]);
+
+        $timeline = $this->withToken($this->token(['api:read-events']))
+            ->getJson("/api/events/{$this->event->id}")
+            ->assertOk()
+            ->json('event.timeline');
+
+        $this->assertSame([
+            ['title' => 'Load In', 'time' => '2026-11-14 14:00'],
+            ['title' => 'Soundcheck', 'time' => '2026-11-14 16:00'],
+            ['title' => 'Ceremony', 'time' => null],
+        ], $timeline);
+
+        // The read can be sent straight back.
+        $this->patchEvent($this->event->id, ['timeline' => $timeline])
+            ->assertOk()
+            ->assertJsonPath('event.timeline', $timeline);
+    }
+
+    public function test_untimed_timeline_entries_stay_untimed_in_the_calendar_description(): void
+    {
+        $this->patchEvent($this->event->id, ['timeline' => [
+            ['title' => 'Load In', 'time' => '15:00'],
+            ['title' => 'Bouquet Toss', 'time' => null],
+        ]])->assertOk();
+
+        $description = \App\Formatters\CalendarEventFormatter::formatEventDescription($this->event->fresh());
+
+        $this->assertStringContainsString('3:00 PM - Load In', $description);
+        $this->assertStringContainsString('TBD - Bouquet Toss', $description);
+    }
+
     public function test_requires_write_events_permission(): void
     {
         $this->patchEvent($this->event->id, ['attire' => 'Shorts'], $this->readToken)->assertForbidden();

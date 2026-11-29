@@ -33,7 +33,28 @@ class BandEventsService
     public const MAX_TIMELINE_ENTRIES = 50;
 
     /** A timeline entry's time: "HH:MM" (on the event's date) or "YYYY-MM-DD HH:MM". */
-    public const TIMELINE_TIME_PATTERN = '/^(\d{4}-\d{2}-\d{2} )?([01]\d|2[0-3]):[0-5]\d$/';
+    private const TIMELINE_TIME_FORMATS = ['H:i', 'Y-m-d H:i'];
+
+    /**
+     * Whether a timeline time is a real "HH:MM" or "YYYY-MM-DD HH:MM" (so
+     * 2026-02-30 14:00 or 24:00 is rejected, not just its shape checked).
+     */
+    public static function isTimelineTime(mixed $value): bool
+    {
+        if (! is_string($value)) {
+            return false;
+        }
+
+        foreach (self::TIMELINE_TIME_FORMATS as $format) {
+            $parsed = \DateTimeImmutable::createFromFormat('!' . $format, $value);
+
+            if ($parsed && $parsed->format($format) === $value) {
+                return true;
+            }
+        }
+
+        return false;
+    }
 
     /**
      * @return array<string, mixed>
@@ -46,7 +67,7 @@ class BandEventsService
             'start_time' => 'sometimes|required|date_format:H:i',
             'end_time' => 'sometimes|nullable|date_format:H:i',
             'venue_name' => 'sometimes|nullable|string|max:255',
-            'venue_address' => 'sometimes|nullable|string',
+            'venue_address' => 'sometimes|nullable|string|max:255',
             'notes' => 'sometimes|nullable|string',
             'attire' => 'sometimes|nullable|string|max:255',
             'is_public' => 'sometimes|required|boolean',
@@ -56,7 +77,11 @@ class BandEventsService
             'timeline' => 'sometimes|present|array|max:' . self::MAX_TIMELINE_ENTRIES,
             'timeline.*' => 'array',
             'timeline.*.title' => 'required|string|max:255',
-            'timeline.*.time' => ['nullable', 'string', 'regex:' . self::TIMELINE_TIME_PATTERN],
+            'timeline.*.time' => ['nullable', function (string $attribute, mixed $value, \Closure $fail) {
+                if (! self::isTimelineTime($value)) {
+                    $fail('The :attribute must be a time as HH:MM or YYYY-MM-DD HH:MM.');
+                }
+            }],
             'wedding' => 'sometimes|required|array',
             'wedding.onsite' => 'sometimes|nullable|boolean',
             'wedding.colors' => 'sometimes|nullable|string|max:1000',
@@ -83,6 +108,11 @@ class BandEventsService
         $validated = Arr::only($validated, array_keys(self::updateRules()));
 
         return DB::transaction(function () use ($event, $validated) {
+            // additional_data is read, merged and written back whole: re-read
+            // the row under a lock so a concurrent update to another field of
+            // the same event isn't overwritten with a stale copy.
+            $event = Events::whereKey($event->getKey())->lockForUpdate()->firstOrFail();
+
             $event->fill(Arr::only($validated, self::COLUMNS));
 
             // Saving a date change re-anchors the stored timeline to the new

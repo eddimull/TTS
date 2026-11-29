@@ -1845,6 +1845,7 @@
                     },
                     "venue_address": {
                         "type": "string",
+                        "maxLength": 255,
                         "example": "123 Main St, Nashville, TN 37201",
                         "nullable": true
                     },

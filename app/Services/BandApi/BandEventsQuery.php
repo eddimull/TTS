@@ -134,11 +134,30 @@ class BandEventsQuery
             'backline_provided' => $flag('backline_provided'),
             'production_needed' => $flag('production_needed'),
             'timeline' => collect(isset($data->times) && is_array($data->times) ? $data->times : [])
-                ->map(fn ($entry) => ['title' => (string) ($entry->title ?? ''), 'time' => $entry->time ?? null])
+                ->map(fn ($entry) => ['title' => (string) ($entry->title ?? ''), 'time' => $this->timelineTime($entry->time ?? null)])
                 ->sortBy(fn (array $entry) => $entry['time'] ?? '9999') // untimed entries last
                 ->values()
                 ->all(),
             'wedding' => $wedding,
         ];
+    }
+
+    /**
+     * A stored timeline time in the form {@see BandEventsService::update()}
+     * accepts back ("YYYY-MM-DD HH:MM" or "HH:MM"), so a read can be edited
+     * and sent back as-is. Older rows may hold "2026-11-14T14:00" or seconds;
+     * markers such as "TBD" mean no time yet and read as null.
+     */
+    private function timelineTime(mixed $time): ?string
+    {
+        if (! is_string($time)) {
+            return null;
+        }
+
+        if (preg_match('/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/', $time, $matches)) {
+            $time = "{$matches[1]} {$matches[2]}";
+        }
+
+        return BandEventsService::isTimelineTime($time) ? $time : null;
     }
 }
