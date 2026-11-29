@@ -60,7 +60,7 @@ the developer-API data is band-wide, and subs may only see their assigned gigs.
 | `list_event_types`   | –                | –                              | mobile `GET /event-types`      |
 | `check_availability` | `bookings:read`  | owner or `read:bookings`       | `GET /api/booked-dates`        |
 | `list_events`        | `events:read`    | owner or `read:events`         | `GET /api/events`              |
-| `get_event`          | `events:read`    | owner or `read:events`         | the `PATCH /api/events/{id}` response shape |
+| `get_event`          | `events:read`    | owner or `read:events`         | `GET /api/events/{id}`         |
 | `update_event`       | `events:write`   | owner or `write:events`        | `PATCH /api/events/{id}`       |
 | `list_bookings`      | `bookings:read`  | owner or `read:bookings`       | `GET /api/bookings`            |
 | `get_booking`        | `bookings:read`  | owner or `read:bookings`       | `GET /api/bookings/{id}`       |

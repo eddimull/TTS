@@ -2,7 +2,7 @@
     "openapi": "3.0.0",
     "info": {
         "title": "TTS Bandmate API",
-        "description": "The TTS Bandmate Band API allows external integrations to read and manage bookings\nand events for a band. Authentication uses a **Bearer token** issued per band.\n\n## Authentication\n\nAll endpoints require an `Authorization: Bearer <token>` header. Tokens are\nscoped to a single band and carry fine-grained permissions.\n\n## Permissions\n\nEach token is granted one or more permissions at issuance:\n\n| Permission | Grants access to |\n|---|---|\n| `api:read-bookings` | GET /booked-dates, GET /bookings, GET /bookings/{id} |\n| `api:write-bookings` | POST /bookings, PUT /bookings/{id}, PATCH /bookings/{id}, DELETE /bookings/{id}, POST /bookings/{id}/contacts |\n| `api:read-events` | GET /events |\n| `api:write-events` | PATCH /events/{id} |\n| `api:read-pricing` | POST /price-estimate |\n\n## Date Filtering\n\n`/booked-dates` and `/events` support the same set of query parameters for filtering\nby date. All dates must be in `YYYY-MM-DD` format. Parameters can be combined\n(e.g. `from` + `to` for a range).",
+        "description": "The TTS Bandmate Band API allows external integrations to read and manage bookings\nand events for a band. Authentication uses a **Bearer token** issued per band.\n\n## Authentication\n\nAll endpoints require an `Authorization: Bearer <token>` header. Tokens are\nscoped to a single band and carry fine-grained permissions.\n\n## Permissions\n\nEach token is granted one or more permissions at issuance:\n\n| Permission | Grants access to |\n|---|---|\n| `api:read-bookings` | GET /booked-dates, GET /bookings, GET /bookings/{id} |\n| `api:write-bookings` | POST /bookings, PUT /bookings/{id}, PATCH /bookings/{id}, DELETE /bookings/{id}, POST /bookings/{id}/contacts |\n| `api:read-events` | GET /events, GET /events/{id} |\n| `api:write-events` | PATCH /events/{id} |\n| `api:read-pricing` | POST /price-estimate |\n\n## Date Filtering\n\n`/booked-dates` and `/events` support the same set of query parameters for filtering\nby date. All dates must be in `YYYY-MM-DD` format. Parameters can be combined\n(e.g. `from` + `to` for a range).",
         "contact": {
             "name": "TTS Bandmate"
         },
@@ -907,6 +907,82 @@
             }
         },
         "/events/{id}": {
+            "get": {
+                "tags": [
+                    "Events"
+                ],
+                "summary": "Get an event",
+                "description": "Returns one of the band's events (from a booking or a legacy band event) with all of its details: the `/events` row plus start/end time, attire, the outside/backline/production flags, the timeline and wedding details. This is the shape `PATCH /events/{id}` accepts and returns. Returns 404 if the event does not exist or does not belong to the authenticated band.\n\n**Required permission:** `api:read-events`",
+                "operationId": "getEvent",
+                "parameters": [
+                    {
+                        "name": "id",
+                        "in": "path",
+                        "description": "Event ID",
+                        "required": true,
+                        "schema": {
+                            "type": "integer",
+                            "example": 101
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Success",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "properties": {
+                                        "success": {
+                                            "type": "boolean",
+                                            "example": true
+                                        },
+                                        "event": {
+                                            "$ref": "#/components/schemas/EventDetail"
+                                        }
+                                    },
+                                    "type": "object"
+                                }
+                            }
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorUnauthorized"
+                                }
+                            }
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorForbidden"
+                                }
+                            }
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ErrorNotFound"
+                                }
+                            }
+                        }
+                    }
+                },
+                "security": [
+                    {
+                        "BearerToken": []
+                    }
+                ]
+            },
             "patch": {
                 "tags": [
                     "Events"

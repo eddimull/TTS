@@ -14,9 +14,9 @@ use Illuminate\Support\Str;
 use Tests\TestCase;
 
 /**
- * PATCH /api/events/{id} on the band developer API.
+ * GET and PATCH /api/events/{id} on the band developer API.
  */
-class EventsApiUpdateTest extends TestCase
+class EventsApiTest extends TestCase
 {
     use RefreshDatabase;
 
@@ -70,6 +70,44 @@ class EventsApiUpdateTest extends TestCase
     private function patchEvent(int $id, array $body, ?string $token = null)
     {
         return $this->withToken($token ?? $this->writeToken)->patchJson("/api/events/{$id}", $body);
+    }
+
+    public function test_show_returns_the_event_with_its_details(): void
+    {
+        $event = $this->withToken($this->token(['api:read-events']))
+            ->getJson("/api/events/{$this->event->id}")
+            ->assertOk()
+            ->assertJsonPath('success', true)
+            ->json('event');
+
+        $this->assertSame($this->event->id, $event['id']);
+        $this->assertSame('Smith Wedding', $event['title']);
+        $this->assertSame('18:00', $event['start_time']);
+        $this->assertSame('22:00', $event['end_time']);
+        $this->assertSame('Suits', $event['attire']);
+        $this->assertTrue($event['backline_provided']);
+        $this->assertSame([['title' => 'Load In', 'time' => '2026-11-14 14:00']], $event['timeline']);
+        $this->assertSame('Sage', $event['wedding']['colors']);
+
+        // Same shape the MCP get_event tool returns.
+        $this->assertSame(
+            json_decode(json_encode(app(BandEventsQuery::class)->formatDetail($this->event->fresh())), true),
+            $event,
+        );
+    }
+
+    public function test_show_is_band_scoped_and_needs_read_events(): void
+    {
+        $this->withToken($this->token(['api:read-bookings']))
+            ->getJson("/api/events/{$this->event->id}")
+            ->assertForbidden();
+
+        $other = Bands::factory()->create();
+        $this->withToken($this->token(['api:read-events'], $other))
+            ->getJson("/api/events/{$this->event->id}")
+            ->assertNotFound()
+            ->assertJsonPath('message', 'Event not found or does not belong to your band')
+            ->assertDontSee('Smith Wedding');
     }
 
     public function test_updates_venue_notes_attire_flags_and_timeline(): void

@@ -74,6 +74,44 @@ class EventsController extends Controller
         return response()->json($response);
     }
 
+    #[OA\Get(
+        path: '/events/{id}',
+        operationId: 'getEvent',
+        summary: 'Get an event',
+        description: "Returns one of the band's events (from a booking or a legacy band event) with all of its details: the `/events` row plus start/end time, attire, the outside/backline/production flags, the timeline and wedding details. This is the shape `PATCH /events/{id}` accepts and returns. Returns 404 if the event does not exist or does not belong to the authenticated band.\n\n**Required permission:** `api:read-events`",
+        security: [['BearerToken' => []]],
+        tags: ['Events'],
+        parameters: [
+            new OA\Parameter(name: 'id', in: 'path', required: true, description: 'Event ID', schema: new OA\Schema(type: 'integer', example: 101)),
+        ],
+        responses: [
+            new OA\Response(
+                response: 200,
+                description: 'Success',
+                content: new OA\JsonContent(properties: [
+                    new OA\Property(property: 'success', type: 'boolean', example: true),
+                    new OA\Property(property: 'event', ref: '#/components/schemas/EventDetail'),
+                ]),
+            ),
+            new OA\Response(response: 401, description: 'Unauthorized', content: new OA\JsonContent(ref: '#/components/schemas/ErrorUnauthorized')),
+            new OA\Response(response: 403, description: 'Forbidden', content: new OA\JsonContent(ref: '#/components/schemas/ErrorForbidden')),
+            new OA\Response(response: 404, description: 'Not Found', content: new OA\JsonContent(ref: '#/components/schemas/ErrorNotFound')),
+        ],
+    )]
+    public function show(Request $request, $id, BandEventsQuery $eventsQuery)
+    {
+        $event = $eventsQuery->find($request->input('authenticated_band'), $id);
+
+        if (!$event) {
+            return $this->notFound();
+        }
+
+        return response()->json([
+            'success' => true,
+            'event' => $eventsQuery->formatDetail($event),
+        ]);
+    }
+
     #[OA\Patch(
         path: '/events/{id}',
         operationId: 'updateEvent',
@@ -108,10 +146,7 @@ class EventsController extends Controller
         $event = $eventsQuery->find($band, $id);
 
         if (!$event) {
-            return response()->json([
-                'error' => 'Not Found',
-                'message' => 'Event not found or does not belong to your band',
-            ], 404);
+            return $this->notFound();
         }
 
         $event = $events->update($event, $request->validate(BandEventsService::updateRules()));
@@ -121,5 +156,13 @@ class EventsController extends Controller
             'message' => 'Event updated successfully',
             'event' => $eventsQuery->formatDetail($event),
         ]);
+    }
+
+    private function notFound()
+    {
+        return response()->json([
+            'error' => 'Not Found',
+            'message' => 'Event not found or does not belong to your band',
+        ], 404);
     }
 }

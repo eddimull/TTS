@@ -18,7 +18,7 @@ info:
     |---|---|
     | `api:read-bookings` | `GET /booked-dates`, `GET /bookings`, `GET /bookings/{id}` |
     | `api:write-bookings` | `POST /bookings`, `PUT /bookings/{id}`, `PATCH /bookings/{id}`, `DELETE /bookings/{id}`, `POST /bookings/{id}/contacts` |
-    | `api:read-events` | `GET /events` |
+    | `api:read-events` | `GET /events`, `GET /events/{id}` |
     | `api:write-events` | `PATCH /events/{id}` |
     | `api:read-pricing` | `POST /price-estimate` |
 
@@ -1203,6 +1203,42 @@ paths:
 
   # ── /events/{id} ───────────────────────────────────────────────────────────
   /events/{id}:
+    get:
+      tags:
+      - Events
+      summary: Get an event
+      description: 'Returns one of the band''s events (from a booking or a legacy band event) with all of its details: the `/events` row plus start/end time, attire, the outside/backline/production flags, the timeline and wedding details. This is the shape `PATCH /events/{id}` accepts and returns. Returns 404 if the event does not exist or does not belong to the authenticated band.
+
+
+        **Required permission:** `api:read-events`'
+      operationId: getEvent
+      parameters:
+      - name: id
+        in: path
+        description: Event ID
+        required: true
+        schema:
+          type: integer
+          example: 101
+      responses:
+        '200':
+          description: Success
+          content:
+            application/json:
+              schema:
+                properties:
+                  success:
+                    type: boolean
+                    example: true
+                  event:
+                    $ref: '#/components/schemas/EventDetail'
+                type: object
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
     patch:
       tags:
       - Events
