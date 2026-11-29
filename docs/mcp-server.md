@@ -34,7 +34,7 @@ which the server allows).
 ## Scopes
 
 The consent screen lists the scopes the client requested. **If the client requests none (claude.ai
-may omit `scope`), it is shown and, on approval, granted all four.** A scope limits what the
+may omit `scope`), it is shown and, on approval, granted all five.** A scope limits what the
 *connection* may do. It never adds to what the user may do: every tool also checks the user's own
 role and permissions in the band.
 
@@ -43,10 +43,11 @@ role and permissions in the band.
 | `bookings:read`  | View bookings and booked dates                |
 | `bookings:write` | Create, update and delete bookings            |
 | `events:read`    | View events                                   |
+| `events:write`   | Update event details (venue, notes, timeline, attire, ...) |
 | `pricing:read`   | Price estimates (band owners only)            |
 
 laravel/mcp also registers a generic `mcp:use` scope. It isn't advertised, but a client that
-requests it is treated as having all four scopes. The consent screen labels it "Full access".
+requests it is treated as having all five scopes. The consent screen labels it "Full access".
 
 ## Tools
 
@@ -59,6 +60,8 @@ the developer-API data is band-wide, and subs may only see their assigned gigs.
 | `list_event_types`   | –                | –                              | mobile `GET /event-types`      |
 | `check_availability` | `bookings:read`  | owner or `read:bookings`       | `GET /api/booked-dates`        |
 | `list_events`        | `events:read`    | owner or `read:events`         | `GET /api/events`              |
+| `get_event`          | `events:read`    | owner or `read:events`         | `GET /api/events/{id}`         |
+| `update_event`       | `events:write`   | owner or `write:events`        | `PATCH /api/events/{id}`       |
 | `list_bookings`      | `bookings:read`  | owner or `read:bookings`       | `GET /api/bookings`            |
 | `get_booking`        | `bookings:read`  | owner or `read:bookings`       | `GET /api/bookings/{id}`       |
 | `create_booking`     | `bookings:write` | owner or `write:bookings`      | `POST /api/bookings`           |
@@ -73,6 +76,11 @@ How the tools differ from the REST endpoints:
   or there are none).
 * Tool arguments may carry explicit `null`s. Null date filters are ignored. In `update_booking`,
   `null` clears only `notes`, `venue_name` and `venue_address`; other null fields stay unchanged.
+* In `update_event`, `null` clears only `end_time`, `notes`, `venue_name`, `venue_address` and
+  `attire`; other null fields (including ones inside `wedding`) stay unchanged, and the tool's
+  schema marks them nullable so clients may send them. REST clears the same five fields with
+  `null`, plus `wedding.onsite` (back to unknown) and `wedding.colors` (stored as `""`); it
+  rejects `null` for any other field.
 * Bookings created by `create_booking` have the calling user as author. REST uses the band's first
   owner.
 
@@ -87,6 +95,18 @@ apps, `status` is never derived from `contract_option`: it is the given status, 
 defaults to true while the booking has no other primary contact.
 * `estimate_price` returns the same JSON as REST (`JSON_PRESERVE_ZERO_FRACTION`), without escaped
   slashes or unicode.
+
+Event updates (`update_event` and `PATCH /api/events/{id}`) go through
+`App\Services\BandApi\BandEventsService::update()`. It writes the same columns and
+`additional_data` keys as the web and mobile editors (`attire`, `public`, `outside`,
+`backline_provided`, `production_needed`, `times`, `wedding`). `timeline` replaces the whole list
+and bare `HH:MM` times are stored as `Y-m-d H:i` on the event's date; a date change moves the
+existing timeline with the event. `wedding` is merged key by key. A band event's own venue columns
+are kept in step with the event's, as the mobile editor does.
+`notes` and `attire` are rendered as HTML by the web app, so input containing markup is sanitised
+with `symfony/html-sanitizer` before it is stored: formatting and http(s)/mailto/tel links are
+kept; scripts, event handlers, styles, iframes and `javascript:` URLs are removed. Plain text is
+stored unchanged.
 
 The REST controllers and the tools share their query, validation and formatting code
 (`App\Services\BandApi\*`, `PriceEstimatorService`). `tests/Feature/DeveloperApiResponseSnapshotTest`

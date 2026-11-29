@@ -39,7 +39,13 @@ class CalendarEventFormatter
             $timeline = collect($event->additional_data->times)
                 ->sortBy('time')
                 ->map(function ($timeEntry) {
-                    $time = Carbon::parse($timeEntry->time)->format('g:i A');
+                    // Untimed entries (null, or markers like "TBD") stay untimed
+                    // rather than being parsed as "now".
+                    try {
+                        $time = empty($timeEntry->time) ? 'TBD' : Carbon::parse($timeEntry->time)->format('g:i A');
+                    } catch (\Throwable) {
+                        $time = (string) $timeEntry->time;
+                    }
                     return "  {$time} - {$timeEntry->title}";
                 })
                 ->implode("\n");

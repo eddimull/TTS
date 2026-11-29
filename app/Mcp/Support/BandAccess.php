@@ -34,6 +34,8 @@ class BandAccess
         'delete_booking' => [McpScopes::BOOKINGS_WRITE, 'write:bookings', false],
         'add_booking_contact' => [McpScopes::BOOKINGS_WRITE, 'write:bookings', false],
         'list_events' => [McpScopes::EVENTS_READ, 'read:events', false],
+        'get_event' => [McpScopes::EVENTS_READ, 'read:events', false],
+        'update_event' => [McpScopes::EVENTS_WRITE, 'write:events', false],
         'estimate_price' => [McpScopes::PRICING_READ, null, true],
     ];
 

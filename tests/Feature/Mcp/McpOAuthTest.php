@@ -298,7 +298,7 @@ class McpOAuthTest extends TestCase
         $toolDefs = collect($this->mcp($tokens['access_token'], 'tools/list', [], 2)->assertOk()->json('result.tools'));
         $tools = $toolDefs->pluck('name');
         $this->assertEqualsCanonicalizing([
-            'list_bands', 'list_event_types', 'check_availability', 'list_events', 'list_bookings',
+            'list_bands', 'list_event_types', 'check_availability', 'list_events', 'get_event', 'update_event', 'list_bookings',
             'get_booking', 'create_booking', 'update_booking', 'delete_booking', 'add_booking_contact', 'estimate_price',
         ], $tools->all());
 
@@ -306,6 +306,12 @@ class McpOAuthTest extends TestCase
         $contactProps = $toolDefs->firstWhere('name', 'add_booking_contact')['inputSchema']['properties'];
         foreach (['phone', 'role', 'is_primary'] as $field) {
             $this->assertContains('null', (array) $contactProps[$field]['type'], "{$field} should be nullable");
+        }
+
+        // update_event treats null as "unchanged": the schema must let clients send it.
+        $eventProps = $toolDefs->firstWhere('name', 'update_event')['inputSchema']['properties'];
+        foreach (['title', 'date', 'start_time', 'is_public', 'outside', 'timeline', 'wedding'] as $field) {
+            $this->assertContains('null', (array) $eventProps[$field]['type'], "{$field} should be nullable");
         }
 
         $result = $this->mcp($tokens['access_token'], 'tools/call', ['name' => 'list_bands', 'arguments' => (object) []], 3)
@@ -317,7 +323,8 @@ class McpOAuthTest extends TestCase
         $this->assertSame(McpScopes::ids(), $data['granted_scopes']);
         $this->assertSame([['id' => $this->band->id, 'name' => 'Alpha Band', 'role' => 'owner', 'tools' => [
             'check_availability', 'list_bookings', 'get_booking', 'create_booking',
-            'update_booking', 'delete_booking', 'add_booking_contact', 'list_events', 'estimate_price',
+            'update_booking', 'delete_booking', 'add_booking_contact', 'list_events', 'get_event',
+            'update_event', 'estimate_price',
         ]]], $data['bands']);
     }
 

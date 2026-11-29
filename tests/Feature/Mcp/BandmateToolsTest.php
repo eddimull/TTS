@@ -10,12 +10,15 @@ use App\Mcp\Tools\CreateBooking;
 use App\Mcp\Tools\DeleteBooking;
 use App\Mcp\Tools\EstimatePrice;
 use App\Mcp\Tools\GetBooking;
+use App\Mcp\Tools\GetEvent;
 use App\Mcp\Tools\ListBands;
 use App\Mcp\Tools\ListBookings;
 use App\Mcp\Tools\ListEvents;
 use App\Mcp\Tools\ListEventTypes;
 use App\Mcp\Tools\UpdateBooking;
+use App\Mcp\Tools\UpdateEvent;
 use App\Models\BandApiToken;
+use App\Models\BandEvents;
 use App\Models\Bands;
 use App\Models\BandSubs;
 use App\Models\Bookings;
@@ -42,6 +45,7 @@ class BandmateToolsTest extends TestCase
         McpScopes::BOOKINGS_READ,
         McpScopes::BOOKINGS_WRITE,
         McpScopes::EVENTS_READ,
+        McpScopes::EVENTS_WRITE,
         McpScopes::PRICING_READ,
     ];
 
@@ -158,7 +162,8 @@ class BandmateToolsTest extends TestCase
         $this->assertSame('owner', $alpha['role']);
         $this->assertSame([
             'check_availability', 'list_bookings', 'get_booking', 'create_booking',
-            'update_booking', 'delete_booking', 'add_booking_contact', 'list_events', 'estimate_price',
+            'update_booking', 'delete_booking', 'add_booking_contact', 'list_events', 'get_event',
+            'update_event', 'estimate_price',
         ], $alpha['tools']);
 
         $this->assertSame('member', $beta['role']);
@@ -171,7 +176,7 @@ class BandmateToolsTest extends TestCase
         $data = $this->toolJson(BandmateServer::tool(ListBands::class));
 
         $this->assertSame([McpScopes::EVENTS_READ], $data['granted_scopes']);
-        $this->assertSame(['list_events'], $data['bands'][0]['tools']);
+        $this->assertSame(['list_events', 'get_event'], $data['bands'][0]['tools']);
     }
 
     public function test_umbrella_mcp_use_scope_counts_as_every_scope(): void
@@ -256,6 +261,8 @@ class BandmateToolsTest extends TestCase
         foreach ([
             [CheckAvailability::class, []],
             [ListEvents::class, []],
+            [GetEvent::class, ['event_id' => $this->otherBooking->events()->value('id')]],
+            [UpdateEvent::class, ['event_id' => $this->otherBooking->events()->value('id'), 'attire' => 'X']],
             [ListBookings::class, []],
             [GetBooking::class, ['booking_id' => $this->otherBooking->id]],
             [DeleteBooking::class, ['booking_id' => $this->otherBooking->id]],
@@ -315,6 +322,241 @@ class BandmateToolsTest extends TestCase
 
         BandmateServer::tool(ListEvents::class, ['band_id' => $this->band->id])
             ->assertHasErrors(["'events:read' scope"]);
+    }
+
+    // ── get_event / update_event ────────────────────────────────────────
+
+    private function smithEvent(): Events
+    {
+        return $this->booking->events()->sole();
+    }
+
+    public function test_get_event_returns_timeline_attire_and_details(): void
+    {
+        $event = $this->smithEvent();
+        $event->update(['additional_data' => [
+            'times' => [
+                ['title' => 'Soundcheck', 'time' => '2026-11-14 16:00'],
+                ['title' => 'Load In', 'time' => '2026-11-14 14:00'],
+            ],
+            'attire' => '<p>All black</p>',
+            'outside' => true,
+            'public' => 0,
+            'wedding' => ['onsite' => true, 'colors' => 'Sage', 'dances' => [['title' => 'First Dance', 'data' => 'At Last']]],
+        ]]);
+
+        $member = $this->memberWith(['read:events']);
+        $this->asMcp($member, [McpScopes::EVENTS_READ]);
+
+        $data = $this->toolJson(BandmateServer::tool(GetEvent::class, ['band_id' => $this->band->id, 'event_id' => $event->id]))['event'];
+
+        $this->assertSame($event->id, $data['id']);
+        $this->assertSame('Smith Wedding', $data['title']);
+        $this->assertSame('22:00', $data['end_time']);
+        $this->assertSame([
+            ['title' => 'Load In', 'time' => '2026-11-14 14:00'],
+            ['title' => 'Soundcheck', 'time' => '2026-11-14 16:00'],
+        ], $data['timeline']);
+        $this->assertSame('All black', $data['attire']);
+        $this->assertTrue($data['outside']);
+        $this->assertFalse($data['is_public']);
+        $this->assertSame('Sage', $data['wedding']['colors']);
+        $this->assertSame([['title' => 'First Dance', 'data' => 'At Last']], $data['wedding']['dances']);
+    }
+
+    public function test_get_event_finds_band_events_too(): void
+    {
+        $bandEvent = BandEvents::factory()->create(['band_id' => $this->band->id]);
+        $event = Events::factory()->create([
+            'eventable_type' => BandEvents::class,
+            'eventable_id' => $bandEvent->id,
+            'title' => 'Open Mic',
+            'date' => '2026-12-01',
+        ]);
+        $this->asMcp($this->owner, [McpScopes::EVENTS_READ]);
+
+        $data = $this->toolJson(BandmateServer::tool(GetEvent::class, ['band_id' => $this->band->id, 'event_id' => $event->id]));
+
+        $this->assertSame('Open Mic', $data['event']['title']);
+        $this->assertSame('BandEvents', $data['event']['eventable_type']);
+    }
+
+    public function test_get_event_is_band_scoped(): void
+    {
+        $this->asMcp($this->owner, [McpScopes::EVENTS_READ]);
+
+        BandmateServer::tool(GetEvent::class, ['band_id' => $this->band->id, 'event_id' => $this->otherBooking->events()->value('id')])
+            ->assertHasErrors(['not found in Alpha Band'])
+            ->assertDontSee('Secret Gig');
+    }
+
+    public function test_update_event_changes_venue_notes_attire_and_flags(): void
+    {
+        $event = $this->smithEvent();
+        $event->update(['venue_address' => '1 Old St', 'additional_data' => ['attire' => 'Suits', 'backline_provided' => true]]);
+
+        $member = $this->memberWith(['read:events', 'write:events']);
+        $this->asMcp($member, [McpScopes::EVENTS_WRITE]);
+
+        $data = $this->toolJson(BandmateServer::tool(UpdateEvent::class, [
+            'band_id' => $this->band->id,
+            'event_id' => $event->id,
+            'venue_name' => 'The Barn',
+            'venue_address' => null,       // null clears the address
+            'notes' => 'Park behind the barn.',
+            'attire' => 'All white',
+            'outside' => true,
+            'is_public' => true,
+            'production_needed' => null,   // null = unchanged
+            'title' => null,
+        ]));
+
+        $this->assertSame('Event updated successfully', $data['message']);
+        $this->assertSame('The Barn', $data['event']['venue_name']);
+        $this->assertNull($data['event']['venue_address']);
+        $this->assertSame('Smith Wedding', $data['event']['title']);
+        $this->assertSame('All white', $data['event']['attire']);
+        $this->assertTrue($data['event']['outside']);
+        $this->assertTrue($data['event']['is_public']);
+        $this->assertTrue($data['event']['backline_provided']);
+        $this->assertNull($data['event']['production_needed']);
+
+        $event->refresh();
+        $this->assertSame('Park behind the barn.', $event->notes);
+        $this->assertSame('All white', $event->additional_data->attire);
+    }
+
+    public function test_update_event_sanitises_html_from_the_model(): void
+    {
+        $event = $this->smithEvent();
+        $this->asMcp($this->owner, [McpScopes::EVENTS_WRITE]);
+
+        $this->toolJson(BandmateServer::tool(UpdateEvent::class, [
+            'band_id' => $this->band->id,
+            'event_id' => $event->id,
+            'notes' => 'Client says: <img src=x onerror="fetch(\'//evil\')">see you then',
+        ]));
+
+        $this->assertSame('Client says: <img />see you then', $event->fresh()->notes);
+    }
+
+    public function test_update_event_replaces_the_timeline_anchoring_bare_times(): void
+    {
+        $event = $this->smithEvent();
+        $event->update(['additional_data' => ['times' => [['title' => 'Load In', 'time' => '2026-11-14 14:00']]]]);
+        $this->asMcp($this->owner, [McpScopes::EVENTS_WRITE]);
+
+        $data = $this->toolJson(BandmateServer::tool(UpdateEvent::class, [
+            'band_id' => $this->band->id,
+            'event_id' => $event->id,
+            'timeline' => [
+                ['title' => 'Load In', 'time' => '15:00'],
+                ['title' => 'Grand Entrance', 'time' => '19:15'],
+                ['title' => 'Last Call', 'time' => '2026-11-15 00:30'],
+                ['title' => 'Bouquet Toss', 'time' => null],
+            ],
+        ]));
+
+        $this->assertSame([
+            ['title' => 'Load In', 'time' => '2026-11-14 15:00'],
+            ['title' => 'Grand Entrance', 'time' => '2026-11-14 19:15'],
+            ['title' => 'Last Call', 'time' => '2026-11-15 00:30'],
+            ['title' => 'Bouquet Toss', 'time' => null],
+        ], collect($event->fresh()->additional_data->times)->map(fn ($t) => ['title' => $t->title, 'time' => $t->time])->all());
+        $this->assertCount(4, $data['event']['timeline']);
+    }
+
+    public function test_update_event_moving_the_date_by_a_day_anchors_the_new_timeline_to_it(): void
+    {
+        $event = $this->smithEvent();
+        $event->update(['additional_data' => ['times' => [['title' => 'Load In', 'time' => '2026-11-14 14:00']]]]);
+        $this->asMcp($this->owner, [McpScopes::EVENTS_WRITE]);
+
+        $this->toolJson(BandmateServer::tool(UpdateEvent::class, [
+            'band_id' => $this->band->id,
+            'event_id' => $event->id,
+            'date' => '2026-11-15',
+            'timeline' => [['title' => 'Load In', 'time' => '13:00'], ['title' => 'Late', 'time' => '2026-11-16 00:30']],
+        ]));
+
+        $event->refresh();
+        $this->assertSame('2026-11-15', $event->date->format('Y-m-d'));
+        $this->assertSame(['2026-11-15 13:00', '2026-11-16 00:30'], collect($event->additional_data->times)->pluck('time')->all());
+
+        // A date change alone carries the existing timeline along.
+        $this->toolJson(BandmateServer::tool(UpdateEvent::class, ['band_id' => $this->band->id, 'event_id' => $event->id, 'date' => '2026-11-21']));
+        $this->assertSame(['2026-11-21 13:00', '2026-11-22 00:30'], collect($event->fresh()->additional_data->times)->pluck('time')->all());
+    }
+
+    public function test_update_event_merges_wedding_details(): void
+    {
+        $event = $this->smithEvent();
+        $event->update(['additional_data' => ['wedding' => ['onsite' => true, 'colors' => 'Sage', 'dances' => [['title' => 'First Dance', 'data' => 'At Last']]]]]);
+        $this->asMcp($this->owner, [McpScopes::EVENTS_WRITE]);
+
+        $data = $this->toolJson(BandmateServer::tool(UpdateEvent::class, [
+            'band_id' => $this->band->id,
+            'event_id' => $event->id,
+            'wedding' => [
+                'colors' => 'Navy and gold',
+                'onsite' => null,
+                'dances' => [['title' => 'First Dance', 'data' => 'Perfect'], ['title' => 'Money Dance', 'data' => null]],
+            ],
+        ]));
+
+        $this->assertTrue($data['event']['wedding']['onsite']);
+        $this->assertSame('Navy and gold', $data['event']['wedding']['colors']);
+        $this->assertSame(['First Dance', 'Money Dance'], array_column($data['event']['wedding']['dances'], 'title'));
+    }
+
+    public function test_update_event_validates_and_needs_a_field(): void
+    {
+        $event = $this->smithEvent();
+        $this->asMcp($this->owner, [McpScopes::EVENTS_WRITE]);
+
+        BandmateServer::tool(UpdateEvent::class, ['band_id' => $this->band->id, 'event_id' => $event->id, 'title' => null])
+            ->assertHasErrors(['Nothing to update']);
+        BandmateServer::tool(UpdateEvent::class, ['band_id' => $this->band->id, 'event_id' => $event->id, 'timeline' => [['title' => 'Load In', 'time' => 'TBD']]])
+            ->assertHasErrors(['timeline.0.time']);
+        BandmateServer::tool(UpdateEvent::class, ['band_id' => $this->band->id, 'event_id' => $event->id, 'start_time' => '7pm'])
+            ->assertHasErrors(['start time']);
+
+        $this->assertSame('18:00', $event->fresh()->start_time->format('H:i'));
+    }
+
+    public function test_update_event_rejects_null_bytes_in_timeline_times(): void
+    {
+        $this->asMcp($this->owner, [McpScopes::EVENTS_WRITE]);
+
+        BandmateServer::tool(UpdateEvent::class, [
+            'band_id' => $this->band->id,
+            'event_id' => $this->smithEvent()->id,
+            'timeline' => [['title' => 'Load In', 'time' => "15:00\0"]],
+        ])->assertHasErrors(['timeline.0.time']);
+    }
+
+    public function test_update_event_needs_write_events_permission_and_scope(): void
+    {
+        $event = $this->smithEvent();
+
+        $reader = $this->memberWith(['read:events', 'write:bookings']);
+        $this->asMcp($reader);
+        BandmateServer::tool(UpdateEvent::class, ['band_id' => $this->band->id, 'event_id' => $event->id, 'attire' => 'Shorts'])
+            ->assertHasErrors(["You don't have permission to write events in Alpha Band"]);
+
+        $this->asMcp($this->owner, [McpScopes::EVENTS_READ, McpScopes::BOOKINGS_WRITE]);
+        BandmateServer::tool(UpdateEvent::class, ['band_id' => $this->band->id, 'event_id' => $event->id, 'attire' => 'Shorts'])
+            ->assertHasErrors(["'events:write' scope"]);
+
+        BandmateServer::tool(UpdateEvent::class, ['band_id' => $this->band->id, 'event_id' => $this->otherBooking->events()->value('id'), 'attire' => 'Shorts'])
+            ->assertHasErrors(["'events:write' scope"]);
+
+        $this->asMcp($this->owner, [McpScopes::EVENTS_WRITE]);
+        BandmateServer::tool(UpdateEvent::class, ['band_id' => $this->band->id, 'event_id' => $this->otherBooking->events()->value('id'), 'attire' => 'Shorts'])
+            ->assertHasErrors(['not found in Alpha Band']);
+
+        $this->assertNull($this->otherBooking->events()->sole()->additional_data->attire ?? null);
+        $this->assertNull($event->fresh()->additional_data->attire ?? null);
     }
 
     // ── list_bookings / get_booking ─────────────────────────────────────
@@ -563,6 +805,7 @@ class BandmateToolsTest extends TestCase
     {
         $this->assertSame(['destructiveHint' => true], app(DeleteBooking::class)->toArray()['annotations']);
         $this->assertSame(['destructiveHint' => false], app(CreateBooking::class)->toArray()['annotations']);
+        $this->assertSame(['destructiveHint' => true, 'idempotentHint' => true], app(UpdateEvent::class)->toArray()['annotations']);
         $this->assertSame(['readOnlyHint' => true, 'idempotentHint' => true], app(ListBookings::class)->toArray()['annotations']);
         $this->assertSame('delete_booking', app(DeleteBooking::class)->name());
     }
@@ -625,7 +868,7 @@ class BandmateToolsTest extends TestCase
         $data = $this->toolJson(BandmateServer::tool(ListBands::class));
         $tools = array_column($data['bands'], 'tools', 'name');
 
-        $this->assertSame(['list_events'], $tools['Alpha Band']);
+        $this->assertSame(['list_events', 'get_event'], $tools['Alpha Band']);
         $this->assertSame(['check_availability', 'list_bookings', 'get_booking'], $tools['Beta Band']);
     }
 }
