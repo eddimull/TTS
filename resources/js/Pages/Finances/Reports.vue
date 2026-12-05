@@ -76,7 +76,7 @@
           </ReportHeader>
           <Tiles
             :tiles="[
-              { label: 'Paid to people', value: money(payroll.summary.total_paid_out) },
+              { label: 'Payroll (estimated)', value: money(payroll.summary.total_paid_out) },
               { label: 'Band cut', value: money(payroll.summary.band_cut) },
               { label: 'Gross from gigs', value: money(payroll.summary.gross) },
               { label: 'Gigs', value: payroll.summary.bookings },
