@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\BandPayoutConfig;
 use App\Models\Bookings;
+use Illuminate\Support\Collection;
 
 /**
  * Read-only payout estimation with the SAME selection semantics everywhere:
@@ -16,25 +17,32 @@ use App\Models\Bookings;
 class BookingPayoutEstimator
 {
     /**
+     * @param  ?Collection<int, BandPayoutConfig>  $configs  The band's configs
+     *         (with band.paymentGroups.users), preloaded by callers that
+     *         estimate many bookings; same selection rules either way.
      * @return array{config: ?BandPayoutConfig, result: ?array}
      */
-    public function estimate(Bookings $booking, int $bandId): array
+    public function estimate(Bookings $booking, int $bandId, ?Collection $configs = null): array
     {
         $payout = $booking->payout;
         $config = null;
 
         if ($payout?->payout_config_id) {
-            $config = BandPayoutConfig::where('id', $payout->payout_config_id)
-                ->where('band_id', $bandId)
-                ->with(['band.paymentGroups.users'])
-                ->first();
+            $config = $configs
+                ? $configs->first(fn ($c) => $c->id === $payout->payout_config_id && $c->band_id === $bandId)
+                : BandPayoutConfig::where('id', $payout->payout_config_id)
+                    ->where('band_id', $bandId)
+                    ->with(['band.paymentGroups.users'])
+                    ->first();
         }
 
         if (! $config) {
-            $config = BandPayoutConfig::where('band_id', $bandId)
-                ->where('is_active', true)
-                ->with(['band.paymentGroups.users'])
-                ->first();
+            $config = $configs
+                ? $configs->first(fn ($c) => $c->band_id === $bandId && $c->is_active)
+                : BandPayoutConfig::where('band_id', $bandId)
+                    ->where('is_active', true)
+                    ->with(['band.paymentGroups.users'])
+                    ->first();
         }
 
         if (! $config) {

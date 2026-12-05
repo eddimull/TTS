@@ -2,6 +2,7 @@
 
 namespace App\Services\Reports;
 
+use App\Models\BandPayoutConfig;
 use App\Models\Bands;
 use App\Models\Bookings;
 use App\Models\Payments;
@@ -33,10 +34,12 @@ class FinancialReportService
     }
 
     /**
-     * Payroll: what each person earned from performances dated in $year, as
+     * Payroll: what each person earned from bookings completed in $year, as
      * the band's payout configuration splits each booking (the same estimate
-     * the booking's Payout page shows). Cancelled bookings and performances
-     * that haven't happened yet are left out.
+     * the booking's Payout page shows). A booking counts once all of its
+     * events have happened, dated by its last event, so a multi-night run
+     * from December into January is January's and one still partly upcoming
+     * isn't in yet. Cancelled bookings are left out.
      *
      * The app doesn't record when members were actually paid, so this is
      * earnings by performance date, not a ledger of disbursements.
@@ -49,15 +52,27 @@ class FinancialReportService
             ->where('band_id', $band->id)
             ->where('status', '!=', 'cancelled')
             ->whereHas('events', fn ($q) => $q->whereYear('date', $year))
-            ->with(['payout', 'events'])
+            // Everything BandPayoutConfig::calculateAttendanceWeights() reads,
+            // so a year of bookings doesn't query per event and member.
+            ->with([
+                'payout',
+                'events.eventMembers.bandRole',
+                'events.eventMembers.user',
+                'events.eventMembers.rosterMember.bandRole',
+                'events.eventMembers.rosterMember.user',
+            ])
             ->get()
             ->filter(function (Bookings $booking) use ($year, $today) {
-                $date = $booking->start_date;
+                $date = $booking->end_date;
 
                 return $date && $date->year === $year && $date->copy()->startOfDay()->lte($today);
             })
-            ->sortBy(fn (Bookings $b) => [$b->start_date->format('Y-m-d'), $b->id])
+            ->sortBy(fn (Bookings $b) => [$b->end_date->format('Y-m-d'), $b->id])
             ->values();
+
+        $configs = BandPayoutConfig::where('band_id', $band->id)
+            ->with(['band.paymentGroups.users'])
+            ->get();
 
         $rows = [];
         $payees = [];
@@ -66,8 +81,8 @@ class FinancialReportService
         $unconfigured = 0;
 
         foreach ($bookings as $booking) {
-            ['result' => $result] = $this->estimator->estimate($booking, $band->id);
-            $date = $booking->start_date->format('Y-m-d');
+            ['result' => $result] = $this->estimator->estimate($booking, $band->id, $configs);
+            $date = $booking->end_date->format('Y-m-d');
 
             if (! $result) {
                 $unconfigured++;
@@ -205,7 +220,7 @@ class FinancialReportService
             ->where('status', 'paid')
             ->whereNotNull('date')
             ->whereYear('date', $year)
-            ->with(['payer', 'payable'])
+            ->with(['payer', 'payable' => fn ($q) => $q->morphWith([Bookings::class => ['events']])])
             ->orderBy('date')
             ->orderBy('id')
             ->get()

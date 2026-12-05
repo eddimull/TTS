@@ -112,6 +112,33 @@ class FinanceReportsTest extends TestCase
         $res->assertJsonPath('rows.0.booking', 'Spring Gala');
     }
 
+    public function test_payroll_counts_a_booking_in_the_year_its_last_event_happened(): void
+    {
+        // Dec 30 → Jan 2: completes in 2026, so it's 2026 payroll, not 2025.
+        $run = $this->booking('New Year Run', '2025-12-30');
+        Events::factory()->forBand($this->band)->create([
+            'eventable_type' => Bookings::class,
+            'eventable_id' => $run->id,
+            'date' => '2026-01-02',
+            'value' => null,
+        ]);
+        // Dec 1 → Dec 20, and today is Dec 5: not finished, not in yet.
+        $partly = $this->booking('Holiday Residency', '2026-12-01');
+        Events::factory()->forBand($this->band)->create([
+            'eventable_type' => Bookings::class,
+            'eventable_id' => $partly->id,
+            'date' => '2026-12-20',
+            'value' => null,
+        ]);
+
+        $this->report('payroll?year=2025')->assertOk()->assertJsonPath('summary.bookings', 0);
+
+        $this->report('payroll?year=2026')->assertOk()
+            ->assertJsonPath('summary.bookings', 1)
+            ->assertJsonPath('rows.0.booking', 'New Year Run')
+            ->assertJsonPath('rows.0.date', '2026-01-02');
+    }
+
     public function test_payroll_counts_gigs_without_a_payout_config(): void
     {
         BandPayoutConfig::query()->delete();
