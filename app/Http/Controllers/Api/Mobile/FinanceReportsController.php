@@ -38,14 +38,16 @@ class FinanceReportsController extends Controller
     /**
      * GET /api/mobile/bands/{band}/finances/reports/{export}/csv?year=2026
      *
-     * {export} is payroll | payroll_summary | deposits | payments.
+     * {export} is payroll | payroll_summary | deposits | payments. With
+     * ?payee=<payee_key> the payroll export is that one person's gigs.
      */
     public function csv(FinanceYearRequest $request, Bands $band, string $export): Response
     {
         abort_unless(in_array($export, FinancialReportCsv::EXPORTS, true), 404);
+        $payee = $request->validate(['payee' => 'nullable|string|max:255'])['payee'] ?? null;
 
         $report = $this->reports->build($export === 'payroll_summary' ? 'payroll' : $export, $band, $this->year($request));
-        ['filename' => $filename, 'content' => $content] = $this->csv->render($export, $report, $band->name);
+        ['filename' => $filename, 'content' => $content] = $this->csv->render($export, $report, $band->name, $payee);
 
         return response($content, 200, [
             'Content-Type' => 'text/csv; charset=UTF-8',

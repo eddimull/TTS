@@ -16,15 +16,27 @@ class FinancialReportCsv
     /**
      * @return array{filename: string, content: string}
      */
-    public function render(string $export, array $report, string $bandName): array
+    public function render(string $export, array $report, string $bandName, ?string $payeeKey = null): array
     {
+        // One person's payroll: their gigs only, named in the filename.
+        $payeeName = null;
+        if ($export === 'payroll' && $payeeKey !== null) {
+            $report['rows'] = array_values(array_filter($report['rows'], fn ($r) => $r['payee_key'] === $payeeKey));
+            $payeeName = collect($report['summary']['payees'])->firstWhere('payee_key', $payeeKey)['payee'] ?? null;
+            abort_if($payeeName === null, 404, 'No payroll for that person this year.');
+        }
+
         [$columns, $records] = match ($export) {
             'payroll' => [
                 ['Performance date', 'Booking', 'Booking ID', 'Payee', 'Payee type', 'Role / group', 'Amount'],
-                array_map(fn ($r) => [
-                    $r['date'], $r['booking'], $r['booking_id'], $r['payee'],
-                    $r['type'], $r['role'], $this->money($r['amount']),
-                ], $report['rows']),
+                [
+                    ...array_map(fn ($r) => [
+                        $r['date'], $r['booking'], $r['booking_id'], $r['payee'],
+                        $r['type'], $r['role'], $this->money($r['amount']),
+                    ], $report['rows']),
+                    // A single person's breakdown ends with their total.
+                    ...($payeeName !== null ? [['', '', '', $payeeName, '', 'Total', $this->money(array_sum(array_column($report['rows'], 'amount')))]] : []),
+                ],
             ],
             'payroll_summary' => [
                 ['Payee', 'Payee type', 'Gigs', 'Total', 'At or above 1099-NEC threshold ($'.number_format($report['summary']['nec_threshold']).')'],
@@ -65,7 +77,7 @@ class FinancialReportCsv
         fclose($handle);
 
         return [
-            'filename' => $this->filename($bandName, $export, $report['year']),
+            'filename' => $this->filename($bandName, $payeeName ? "payroll {$payeeName}" : $export, $report['year']),
             // BOM so Excel reads UTF-8 names (accents, emoji) correctly.
             'content' => "\u{FEFF}".$content,
         ];
@@ -75,7 +87,9 @@ class FinancialReportCsv
     {
         $slug = trim(preg_replace('/[^a-z0-9]+/', '-', strtolower($bandName)), '-') ?: 'band';
 
-        return "{$slug}-".str_replace('_', '-', $export)."-{$year}.csv";
+        $part = trim(preg_replace('/[^a-z0-9]+/', '-', strtolower($export)), '-');
+
+        return "{$slug}-{$part}-{$year}.csv";
     }
 
     private function money(float $amount): string

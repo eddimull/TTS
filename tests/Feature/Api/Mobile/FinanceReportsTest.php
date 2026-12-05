@@ -124,32 +124,41 @@ class FinanceReportsTest extends TestCase
             ->assertJsonCount(0, 'rows');
     }
 
-    public function test_deposits_are_payments_received_in_the_year_before_the_show(): void
+    public function test_deposits_are_unearned_revenue_held_at_year_end(): void
     {
         $spring = $this->booking('Spring Gala', '2026-04-10');
         $nextYear = $this->booking('2027 Wedding', '2027-05-01');
+        $farOut = $this->booking('2028 Reunion', '2028-06-01');
         $cancelled = $this->booking('Cancelled Party', '2027-02-01', status: 'cancelled');
 
-        $this->pay($spring, 500, '2025-10-01');  // prior year, for a 2026 show
-        $this->pay($spring, 700, '2026-01-15');  // deposit, this year's show
-        $this->pay($spring, 800, '2026-04-10');  // paid at the gig: not a deposit
+        $this->pay($spring, 700, '2025-10-01');    // earned during 2026: not held at end of 2026
+        $this->pay($spring, 800, '2026-04-10');    // paid at the gig
+        $this->pay($farOut, 300, '2024-08-01');    // received two years back, still unearned
         $this->pay($nextYear, 1000, '2026-11-20'); // held for next year
         $this->pay($cancelled, 250, '2026-06-01');
         $this->pay($nextYear, 999, '2026-11-21', status: 'pending'); // not received
 
         $res = $this->report('deposits?year=2026')->assertOk();
 
+        $res->assertJsonPath('summary.as_of', '2026-12-31');
         $res->assertJsonPath('summary.count', 3);
-        $res->assertJsonPath('summary.total', 1950);
-        $res->assertJsonPath('summary.for_this_year', 700);
-        $res->assertJsonPath('summary.for_later_years', 1250);
+        $res->assertJsonPath('summary.total', 1550);
+        $res->assertJsonPath('summary.received_this_year', 1250);
+        $res->assertJsonPath('summary.received_earlier', 300);
         $res->assertJsonPath('summary.for_cancelled_bookings', 250);
-        $res->assertJsonPath('summary.from_prior_years', 500);
-        $res->assertJsonPath('summary.by_performance_year.0.performance_year', 2026);
-        $res->assertJsonPath('summary.by_performance_year.1.amount', 1250);
-        $res->assertJsonPath('rows.0.date', '2026-01-15');
-        $res->assertJsonPath('rows.0.days_before', 85);
-        $res->assertJsonPath('rows.0.performance_date', '2026-04-10');
+        // End of 2025: the 2024 deposit plus the Oct 2025 one for a 2026 show.
+        $res->assertJsonPath('summary.prior_year_end_total', 1000);
+        $res->assertJsonPath('summary.by_performance_year.0.performance_year', 2027);
+        $res->assertJsonPath('summary.by_performance_year.0.amount', 1250);
+        $res->assertJsonPath('summary.by_performance_year.1.performance_year', 2028);
+        $res->assertJsonPath('rows.0.date', '2024-08-01');
+        $res->assertJsonPath('rows.0.performance_date', '2028-06-01');
+
+        // The 2024 deposit for a 2028 show is on the 2024 report too.
+        $this->report('deposits?year=2024')
+            ->assertOk()
+            ->assertJsonPath('summary.total', 300)
+            ->assertJsonPath('summary.received_this_year', 300);
     }
 
     public function test_payments_report_lists_every_payment_received_in_the_year(): void
@@ -189,14 +198,35 @@ class FinanceReportsTest extends TestCase
     {
         $spring = $this->booking('Spring Gala', '2026-04-10');
         $contact = Contacts::factory()->create(['band_id' => $this->band->id, 'name' => 'Jo Client']);
-        $payment = $this->pay($spring, 700, '2026-01-15');
+        $payment = $this->pay($spring, 700, '2025-12-15');
         $payment->update(['payer_type' => Contacts::class, 'payer_id' => $contact->id, 'payment_type' => 'check']);
 
-        $csv = $this->report('deposits/csv?year=2026')->assertOk()->getContent();
+        $csv = $this->report('deposits/csv?year=2025')->assertOk()->getContent();
         $lines = explode("\n", trim(ltrim($csv, "\u{FEFF}")));
 
         $this->assertCount(2, $lines);
-        $this->assertSame("2026-01-15,700.00,\"Jo Client\",Deposit,Check,\"Spring Gala\",{$spring->id},confirmed,2026-04-10,2026,85", $lines[1]);
+        $this->assertSame("2025-12-15,700.00,\"Jo Client\",Deposit,Check,\"Spring Gala\",{$spring->id},confirmed,2026-04-10,2026,116", $lines[1]);
+    }
+
+    public function test_payroll_breaks_down_one_person(): void
+    {
+        $this->booking('Spring Gala', '2026-04-10');
+        $this->booking('Summer Wedding', '2026-07-04');
+
+        $res = $this->report('payroll?year=2026')->assertOk();
+        $key = "u{$this->alex->id}";
+        $res->assertJsonPath('summary.payees.0.payee_key', $key);
+        $res->assertJsonPath('rows.0.payee_key', $key);
+
+        $csv = $this->report("payroll/csv?year=2026&payee={$key}")->assertOk();
+        $csv->assertHeader('Content-Disposition', 'attachment; filename="the-test-band-payroll-alex-rivera-2026.csv"');
+        $lines = explode("\n", trim(ltrim($csv->getContent(), "\u{FEFF}")));
+        $this->assertCount(4, $lines); // header, two gigs, total
+        $this->assertStringContainsString('"Spring Gala"', $lines[1]);
+        $this->assertStringContainsString('"Summer Wedding"', $lines[2]);
+        $this->assertSame(',,,"Alex Rivera",,Total,2400.00', $lines[3]);
+
+        $this->report('payroll/csv?year=2026&payee=u999999')->assertNotFound();
     }
 
     public function test_reports_are_owner_only(): void

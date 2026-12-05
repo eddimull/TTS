@@ -69,6 +69,7 @@ class FinancesController extends Controller
             'band' => 'nullable|integer',
             'year' => 'nullable|integer|min:2000|max:2100',
             'download' => 'nullable|string|in:'.implode(',', FinancialReportCsv::EXPORTS),
+            'payee' => 'nullable|string|max:255',
         ]);
 
         $bands = $this->getUserBands();
@@ -84,7 +85,7 @@ class FinancesController extends Controller
         if ($band && isset($validated['download'])) {
             $export = $validated['download'];
             $report = $reports->build($export === 'payroll_summary' ? 'payroll' : $export, $band, $year);
-            ['filename' => $filename, 'content' => $content] = $csv->render($export, $report, $band->name);
+            ['filename' => $filename, 'content' => $content] = $csv->render($export, $report, $band->name, $validated['payee'] ?? null);
 
             return response($content, 200, [
                 'Content-Type' => 'text/csv; charset=UTF-8',
