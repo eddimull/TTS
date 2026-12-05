@@ -8,6 +8,8 @@ use App\Services\PaymentDueService;
 use App\Services\PaymentGroupService;
 use App\Services\PaymentGroupMemberService;
 use App\Services\PayoutFlowService;
+use App\Services\Reports\FinancialReportCsv;
+use App\Services\Reports\FinancialReportService;
 use Inertia\Inertia;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Http\Request;
@@ -54,6 +56,53 @@ class FinancesController extends Controller
         ])->values();
 
         return Inertia::render('Finances/Due', ['bands' => $bands]);
+    }
+
+    /**
+     * Tax reports (payroll, deposits, payments received) for one of the
+     * user's owned bands and a calendar year. ?download=<export> returns the
+     * CSV for that export instead of the page.
+     */
+    public function reports(Request $request, FinancialReportService $reports, FinancialReportCsv $csv)
+    {
+        $validated = $request->validate([
+            'band' => 'nullable|integer',
+            'year' => 'nullable|integer|min:2000|max:2100',
+            'download' => 'nullable|string|in:'.implode(',', FinancialReportCsv::EXPORTS),
+        ]);
+
+        $bands = $this->getUserBands();
+        $year = (int) ($validated['year'] ?? date('Y'));
+        $band = isset($validated['band'])
+            ? $bands->firstWhere('id', (int) $validated['band'])
+            : $bands->first();
+
+        if (isset($validated['band']) && ! $band) {
+            abort(403, 'Only band owners can run tax reports.');
+        }
+
+        if ($band && isset($validated['download'])) {
+            $export = $validated['download'];
+            $report = $reports->build($export === 'payroll_summary' ? 'payroll' : $export, $band, $year);
+            ['filename' => $filename, 'content' => $content] = $csv->render($export, $report, $band->name);
+
+            return response($content, 200, [
+                'Content-Type' => 'text/csv; charset=UTF-8',
+                'Content-Disposition' => 'attachment; filename="'.$filename.'"',
+                'Cache-Control' => 'no-store',
+            ]);
+        }
+
+        return Inertia::render('Finances/Reports', [
+            'bands' => $bands->map(fn ($b) => ['id' => $b->id, 'name' => $b->name])->values(),
+            'bandId' => $band?->id,
+            'year' => $year,
+            'reports' => $band ? [
+                'payroll' => $reports->payroll($band, $year),
+                'deposits' => $reports->deposits($band, $year),
+                'payments' => $reports->paymentsReceived($band, $year),
+            ] : null,
+        ]);
     }
 
     public function unpaidServices()
