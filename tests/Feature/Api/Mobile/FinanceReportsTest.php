@@ -124,41 +124,43 @@ class FinanceReportsTest extends TestCase
             ->assertJsonCount(0, 'rows');
     }
 
-    public function test_deposits_are_unearned_revenue_held_at_year_end(): void
+    public function test_deposits_are_payments_received_in_the_year_before_the_show(): void
     {
         $spring = $this->booking('Spring Gala', '2026-04-10');
         $nextYear = $this->booking('2027 Wedding', '2027-05-01');
-        $farOut = $this->booking('2028 Reunion', '2028-06-01');
         $cancelled = $this->booking('Cancelled Party', '2027-02-01', status: 'cancelled');
 
-        $this->pay($spring, 700, '2025-10-01');    // earned during 2026: not held at end of 2026
-        $this->pay($spring, 800, '2026-04-10');    // paid at the gig
-        $this->pay($farOut, 300, '2024-08-01');    // received two years back, still unearned
-        $this->pay($nextYear, 1000, '2026-11-20'); // held for next year
+        $this->pay($spring, 500, '2025-10-01');    // received last year: on 2025's report only
+        $this->pay($spring, 700, '2026-01-15');    // January deposit for an April show
+        $this->pay($spring, 800, '2026-04-10');    // paid at the gig: not a deposit
+        $this->pay($nextYear, 1000, '2026-11-20'); // for next year's show
         $this->pay($cancelled, 250, '2026-06-01');
         $this->pay($nextYear, 999, '2026-11-21', status: 'pending'); // not received
 
         $res = $this->report('deposits?year=2026')->assertOk();
 
-        $res->assertJsonPath('summary.as_of', '2026-12-31');
         $res->assertJsonPath('summary.count', 3);
-        $res->assertJsonPath('summary.total', 1550);
-        $res->assertJsonPath('summary.received_this_year', 1250);
-        $res->assertJsonPath('summary.received_earlier', 300);
+        $res->assertJsonPath('summary.total', 1950);
+        $res->assertJsonPath('summary.for_this_year', 700);
+        $res->assertJsonPath('summary.for_later_years', 1250);
         $res->assertJsonPath('summary.for_cancelled_bookings', 250);
-        // End of 2025: the 2024 deposit plus the Oct 2025 one for a 2026 show.
-        $res->assertJsonPath('summary.prior_year_end_total', 1000);
-        $res->assertJsonPath('summary.by_performance_year.0.performance_year', 2027);
-        $res->assertJsonPath('summary.by_performance_year.0.amount', 1250);
-        $res->assertJsonPath('summary.by_performance_year.1.performance_year', 2028);
-        $res->assertJsonPath('rows.0.date', '2024-08-01');
-        $res->assertJsonPath('rows.0.performance_date', '2028-06-01');
+        $res->assertJsonPath('summary.by_performance_year.0.performance_year', 2026);
+        $res->assertJsonPath('summary.by_performance_year.1.amount', 1250);
+        $res->assertJsonPath('rows.0.date', '2026-01-15');
+        $res->assertJsonPath('rows.0.days_before', 85);
+        $res->assertJsonPath('rows.0.performance_date', '2026-04-10');
+    }
 
-        // The 2024 deposit for a 2028 show is on the 2024 report too.
-        $this->report('deposits?year=2024')
-            ->assertOk()
+    public function test_a_deposit_is_only_on_the_report_for_the_year_it_was_received(): void
+    {
+        $farOut = $this->booking('2026 Reunion', '2026-06-01');
+        $this->pay($farOut, 300, '2024-08-01');
+
+        $this->report('deposits?year=2024')->assertOk()
             ->assertJsonPath('summary.total', 300)
-            ->assertJsonPath('summary.received_this_year', 300);
+            ->assertJsonPath('summary.for_later_years', 300);
+        $this->report('deposits?year=2025')->assertOk()->assertJsonPath('summary.count', 0);
+        $this->report('deposits?year=2026')->assertOk()->assertJsonPath('summary.count', 0);
     }
 
     public function test_payments_report_lists_every_payment_received_in_the_year(): void

@@ -152,15 +152,20 @@ class FinancialReportService
     }
 
     /**
-     * Deposits: unearned revenue at the end of $year. Every booking payment
-     * received on or before Dec 31 of $year for a performance dated after
-     * that year, whenever it was received: a 2024 deposit for a 2026 show is
-     * on both the 2024 and 2025 reports. The prior year-end balance comes
-     * along as the opening figure.
+     * Deposits: booking payments received during $year before the day of the
+     * performance they're for, whether that show was later the same year or
+     * in a later year. Each deposit is on the report for the year it was
+     * received and no other.
      */
     public function deposits(Bands $band, int $year): array
     {
-        $rows = $this->unearnedAtYearEnd($band, $year);
+        $rows = $this->bookingPayments($band)
+            ->whereYear('date', $year)
+            ->get()
+            ->map(fn (Payments $p) => $this->paymentRow($p))
+            ->filter(fn ($r) => $r['timing'] === 'before')
+            ->values();
+
         $sum = fn (Collection $c) => round($c->sum('amount'), 2);
 
         $byYear = $rows
@@ -178,29 +183,15 @@ class FinancialReportService
             'report' => 'deposits',
             'year' => $year,
             'summary' => [
-                'as_of' => "{$year}-12-31",
                 'count' => $rows->count(),
                 'total' => $sum($rows),
-                'received_this_year' => $sum($rows->filter(fn ($r) => (int) substr($r['date'], 0, 4) === $year)),
-                'received_earlier' => $sum($rows->filter(fn ($r) => (int) substr($r['date'], 0, 4) < $year)),
+                'for_this_year' => $sum($rows->where('performance_year', $year)),
+                'for_later_years' => $sum($rows->filter(fn ($r) => $r['performance_year'] > $year)),
                 'for_cancelled_bookings' => $sum($rows->where('booking_status', 'cancelled')),
-                'prior_year_end_total' => $sum($this->unearnedAtYearEnd($band, $year - 1)),
                 'by_performance_year' => $byYear,
             ],
             'rows' => $rows->map(fn ($r) => collect($r)->except('timing')->all())->all(),
         ];
-    }
-
-    /** Booking payments held on Dec 31 of $year for performances after it. */
-    private function unearnedAtYearEnd(Bands $band, int $year): Collection
-    {
-        return $this->bookingPayments($band)
-            ->where('date', '<=', Carbon::create($year, 12, 31)->endOfDay())
-            ->whereHasMorph('payable', [Bookings::class], fn ($q) => $q->whereHas('events', fn ($e) => $e->whereYear('date', '>', $year)))
-            ->get()
-            ->map(fn (Payments $p) => $this->paymentRow($p))
-            ->filter(fn ($r) => $r['performance_year'] !== null && $r['performance_year'] > $year)
-            ->values();
     }
 
     /**

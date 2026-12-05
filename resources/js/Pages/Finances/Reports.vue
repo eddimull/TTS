@@ -193,8 +193,8 @@
         <!-- Deposits -->
         <section class="flex flex-col gap-3">
           <ReportHeader
-            title="Deposits (unearned revenue)"
-            :description="`Deposits held on Dec 31, ${year} for performances in later years, whenever they were received.`"
+            title="Deposits"
+            :description="`Payments received in ${year} for shows that hadn't happened yet, whether later in ${year} or in a later year.`"
           >
             <DownloadLink
               export-key="deposits"
@@ -204,10 +204,10 @@
           </ReportHeader>
           <Tiles
             :tiles="[
-              { label: `Unearned at Dec 31, ${year}`, value: money(deposits.summary.total) },
-              { label: `Received in ${year}`, value: money(deposits.summary.received_this_year) },
-              { label: `Received before ${year}`, value: money(deposits.summary.received_earlier) },
-              { label: `Unearned at Dec 31, ${year - 1}`, value: money(deposits.summary.prior_year_end_total) },
+              { label: `Deposits received in ${year}`, value: money(deposits.summary.total) },
+              { label: 'Deposits', value: deposits.summary.count },
+              { label: `For ${year} shows`, value: money(deposits.summary.for_this_year) },
+              { label: `For ${year + 1}+ shows`, value: money(deposits.summary.for_later_years) },
             ]"
           />
           <p
@@ -219,7 +219,7 @@
           <ReportTable
             :columns="['Received', 'Payer', 'Booking', 'Performance', 'Amount']"
             :rows="deposits.rows.map(r => [r.date, r.payer ?? '', r.booking ?? '', r.performance_date ?? '', money(r.amount)])"
-            empty="No deposits held for future performances at year end."
+            empty="No deposits received this year."
           />
         </section>
 
