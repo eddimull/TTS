@@ -350,6 +350,14 @@ Route::prefix('mobile')->group(function () {
         // ── Payments due (owner-only) ──────────────────────────────────
         Route::middleware(['mobile.band', 'owner'])->group(function () {
             Route::get('/bands/{band}/finances/due', [App\Http\Controllers\Api\Mobile\FinancesController::class, 'due'])->name('mobile.finances.due');
+
+            // Tax reports: payroll carries every member's pay, so owner-only.
+            Route::get('/bands/{band}/finances/reports/{report}', [App\Http\Controllers\Api\Mobile\FinanceReportsController::class, 'show'])
+                ->whereIn('report', App\Services\Reports\FinancialReportService::REPORTS)
+                ->name('mobile.finances.reports.show');
+            Route::get('/bands/{band}/finances/reports/{export}/csv', [App\Http\Controllers\Api\Mobile\FinanceReportsController::class, 'csv'])
+                ->whereIn('export', App\Services\Reports\FinancialReportCsv::EXPORTS)
+                ->name('mobile.finances.reports.csv');
         });
 
         // ── Payout flow editor: reads + preview (band member) ──────────

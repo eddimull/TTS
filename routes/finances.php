@@ -13,6 +13,8 @@ Route::middleware(['auth', 'verified'])->prefix('finances')->group(function () {
     Route::get('/unpaidServices', [FinancesController::class, 'unpaidServices'])->name('Unpaid Services');
     Route::get('/paidContracts', [FinancesController::class, 'paidServices'])->name('Paid Services');
     Route::get('/payments', [FinancesController::class, 'payments'])->name('Payments');
+    // Tax reports; ?download=<export> streams the CSV instead of the page.
+    Route::get('/reports', [FinancesController::class, 'reports'])->name('Tax Reports');
     // Removed - invoices page is deprecated
     // Route::get('/invoices', [InvoicesController::class, 'index'])->name('Invoices');
     // Route::post('/invoices/{proposal:key}/send', [InvoicesController::class, 'create'])->name('Create Invoice');

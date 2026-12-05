@@ -70,6 +70,11 @@ export const navigationGroups = [
         activeMatch: (route) => route === 'Payments'
       },
       {
+        label: 'Tax Reports',
+        routeName: 'Tax Reports',
+        activeMatch: (route) => route === 'Tax Reports'
+      },
+      {
         label: 'Payout Calculator',
         routeName: 'Payout Calculator',
         activeMatch: (route) => route === 'Payout Calculator'
