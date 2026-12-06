@@ -592,6 +592,45 @@ class DashboardTest extends TestCase
         $this->assertSame([], $response->json('events'));
     }
 
+    public static function garbageDatetimeProvider(): array
+    {
+        return [
+            'bare T'           => ['2026-11-06T'],
+            'dot only'         => ['2026-11-06T.'],
+            'impossible time'  => ['2026-11-06T99:99:99'],
+            'no seconds'       => ['2026-11-06T00:00'],
+            'impossible date'  => ['2026-02-31T00:00:00.000'],
+        ];
+    }
+
+    /**
+     * @dataProvider garbageDatetimeProvider
+     */
+    public function test_load_older_returns_empty_for_malformed_datetime_before_date(string $garbage): void
+    {
+        $user = User::factory()->create();
+        $band = Bands::factory()->create();
+        $band->owners()->create(['user_id' => $user->id]);
+
+        $eventType = EventTypes::factory()->create();
+        $booking = Bookings::factory()->create(['band_id' => $band->id]);
+        // Inside the window a valid 2026-11-06 bound would cover.
+        Events::factory()->create([
+            'eventable_id'   => $booking->id,
+            'eventable_type' => 'App\\Models\\Bookings',
+            'event_type_id'  => $eventType->id,
+            'date'           => '2026-10-20',
+        ]);
+
+        $token = $user->createToken('test-device')->plainTextToken;
+
+        $response = $this->withToken($token)
+            ->getJson('/api/mobile/dashboard/load-older?before_date=' . urlencode($garbage));
+
+        $response->assertOk();
+        $this->assertSame([], $response->json('events'));
+    }
+
     /**
      * @dataProvider garbageDateProvider
      */

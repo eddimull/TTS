@@ -45,11 +45,13 @@ class DashboardController extends Controller
      * or the value unchanged. Released app versions send load-older's bound in
      * that form (Dart's DateTime.toIso8601String()); rejecting it returned an
      * empty window, which the app reads as "no more history" and stops paging
-     * back. The date part itself is still validated by parseDateParam().
+     * back. Only a complete, valid hh:mm:ss[.ffffff] time is stripped; any
+     * other suffix is left in place and rejected. The date part itself is
+     * still validated by parseDateParam().
      */
     private static function datePart(mixed $value): mixed
     {
-        if (is_string($value) && preg_match('/^(\d{4}-\d{2}-\d{2})T[\d:.]+$/', $value, $m)) {
+        if (is_string($value) && preg_match('/^(\d{4}-\d{2}-\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,6})?$/', $value, $m)) {
             return $m[1];
         }
 
