@@ -205,7 +205,9 @@ class EventsController extends Controller
         if ($memberId === 0) {
             $member = $this->eventData->createSlotAssignment($request, $event, $band);
         } else {
-            $member = EventMember::where('event_id', $event->id)->findOrFail($memberId);
+            // withTrashed: clearing a slot soft-deletes its row, and a client
+            // holding the pre-clear id may assign straight back into it.
+            $member = EventMember::withTrashed()->where('event_id', $event->id)->findOrFail($memberId);
             $this->eventData->updateSlotAssignment($request, $member);
         }
 

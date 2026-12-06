@@ -161,6 +161,22 @@ class EventDataService
             abort(422, 'Provide roster_member_id or name for new slot assignment.');
         }
 
+        // The (event_id, user_id) unique index still holds soft-deleted rows
+        // (e.g. a member whose slot was cleared), so revive that row rather
+        // than insert a duplicate.
+        if (!empty($data['user_id'])) {
+            $trashed = EventMember::onlyTrashed()
+                ->where('event_id', $event->id)
+                ->where('user_id', $data['user_id'])
+                ->first();
+            if ($trashed) {
+                $trashed->restore();
+                $trashed->update($data);
+
+                return $trashed;
+            }
+        }
+
         return EventMember::create($data);
     }
 
@@ -170,14 +186,25 @@ class EventDataService
     public function updateSlotAssignment(\Illuminate\Http\Request $request, EventMember $member): void
     {
         if ($request->boolean('clear')) {
-            $member->update([
-                'user_id'           => null,
-                'name'              => null,
-                'email'             => null,
-                'roster_member_id'  => null,
-                'attendance_status' => null,
-            ]);
-        } elseif ($request->filled('roster_member_id')) {
+            // Remove the row, as the web roster does. Blanking it in place
+            // left a nameless member that the web app rendered as "Unknown";
+            // the mobile roster re-synthesizes the empty slot from slot_id.
+            if (!$member->trashed()) {
+                $member->delete();
+            }
+
+            return;
+        }
+
+        if (!$request->filled('roster_member_id') && !$request->filled('name')) {
+            abort(422, 'Provide roster_member_id, name, or clear=true.');
+        }
+
+        if ($member->trashed()) {
+            $member->restore();
+        }
+
+        if ($request->filled('roster_member_id')) {
             $rosterMember = \App\Models\RosterMember::findOrFail($request->input('roster_member_id'));
             $member->update([
                 'roster_member_id'  => $rosterMember->id,
@@ -194,8 +221,6 @@ class EventDataService
                 'email'             => $request->input('email'),
                 'attendance_status' => 'confirmed',
             ]);
-        } else {
-            abort(422, 'Provide roster_member_id, name, or clear=true.');
         }
     }
 
