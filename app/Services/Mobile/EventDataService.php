@@ -47,10 +47,16 @@ class EventDataService
      * Same as rosterStatus() but works on raw EventMember model rows (from the
      * list query) where we only have user_id / roster_member_id / name columns.
      */
-    public function rosterStatusFromRaw(Collection $eventMembers): string
+    public function rosterStatusFromRaw(Collection $eventMembers, ?Events $event = null): string
     {
-        $total    = $eventMembers->count();
-        $unfilled = $eventMembers->filter(
+        // Slots with no (or too few) member rows are vacancies too: clearing a
+        // slot deletes its row, and the show() response synthesizes them.
+        $vacancies = $event
+            ? array_sum($this->slotVacancies($event, $eventMembers->pluck('slot_id')))
+            : 0;
+
+        $total    = $eventMembers->count() + $vacancies;
+        $unfilled = $vacancies + $eventMembers->filter(
             fn ($m) => $m->user_id === null && $m->roster_member_id === null && empty($m->name)
         )->count();
         $subs = $eventMembers->filter(
@@ -102,13 +108,11 @@ class EventDataService
         }
 
         $event->loadMissing('roster.slots.bandRole');
-        $coveredSlotIds = $members->pluck('slot_id')->filter()->all();
+        $vacancies = $this->slotVacancies($event, $members->pluck('slot_id'));
 
         foreach ($event->roster->slots as $slot) {
-            if (in_array($slot->id, $coveredSlotIds)) {
-                continue;
-            }
-            $members->push([
+            for ($i = 0; $i < ($vacancies[$slot->id] ?? 0); $i++) {
+                $members->push([
                 'id'                => null,
                 'user_id'           => null,
                 'roster_member_id'  => null,
@@ -121,10 +125,39 @@ class EventDataService
                 'section_name'      => $slot->bandRole?->name,
                 'is_filled'         => false,
                 'is_sub'            => false,
-            ]);
+                ]);
+            }
         }
 
         return $members;
+    }
+
+    /**
+     * Open positions per roster slot on [event]: each slot's quantity minus
+     * the member rows already holding it. [slotIds] is the slot_id of every
+     * live member row on the event. Returns [slot_id => count], positives only.
+     */
+    public function slotVacancies(Events $event, Collection $slotIds): array
+    {
+        if (!$event->roster_id) {
+            return [];
+        }
+
+        $event->loadMissing('roster.slots');
+        if (!$event->roster) {
+            return [];
+        }
+
+        $taken = $slotIds->filter()->countBy();
+        $open  = [];
+        foreach ($event->roster->slots as $slot) {
+            $n = max(1, (int) $slot->quantity) - ($taken[$slot->id] ?? 0);
+            if ($n > 0) {
+                $open[$slot->id] = $n;
+            }
+        }
+
+        return $open;
     }
 
     /**
@@ -170,8 +203,7 @@ class EventDataService
                 ->where('user_id', $data['user_id'])
                 ->first();
             if ($trashed) {
-                $trashed->restore();
-                $trashed->update($data);
+                $this->reviveWith($trashed, $data);
 
                 return $trashed;
             }
@@ -200,28 +232,48 @@ class EventDataService
             abort(422, 'Provide roster_member_id, name, or clear=true.');
         }
 
-        if ($member->trashed()) {
-            $member->restore();
-        }
-
         if ($request->filled('roster_member_id')) {
             $rosterMember = \App\Models\RosterMember::findOrFail($request->input('roster_member_id'));
-            $member->update([
+            $attrs = [
                 'roster_member_id'  => $rosterMember->id,
                 'user_id'           => $rosterMember->user_id,
                 'name'              => $rosterMember->displayName,
                 'email'             => $rosterMember->displayEmail,
                 'attendance_status' => 'confirmed',
-            ]);
-        } elseif ($request->filled('name')) {
-            $member->update([
+            ];
+        } else {
+            $attrs = [
                 'roster_member_id'  => null,
                 'user_id'           => $this->resolveRegisteredSub($request->input('email'), $member->event_id, $member->id),
                 'name'              => $request->input('name'),
                 'email'             => $request->input('email'),
                 'attendance_status' => 'confirmed',
-            ]);
+            ];
         }
+
+        // A cleared (soft-deleted) row for the incoming user still holds the
+        // (event_id, user_id) unique index; release it so this row can take it.
+        if ($attrs['user_id']) {
+            EventMember::onlyTrashed()
+                ->where('event_id', $member->event_id)
+                ->where('user_id', $attrs['user_id'])
+                ->where('id', '!=', $member->id)
+                ->update(['user_id' => null]);
+        }
+
+        // Fill and un-delete in one save, so a failed assignment never
+        // revives the cleared player.
+        $this->reviveWith($member, $attrs);
+    }
+
+    /**
+     * Apply [attrs] to [member] and clear its soft delete in a single save.
+     */
+    private function reviveWith(EventMember $member, array $attrs): void
+    {
+        $member->fill($attrs);
+        $member->{$member->getDeletedAtColumn()} = null;
+        $member->save();
     }
 
     /**
@@ -231,8 +283,8 @@ class EventDataService
      * from the sub even though they have an account.
      *
      * Returns null when there is no account with that email, or when the user
-     * already holds a row on this event — the (event_id, user_id) unique index
-     * still contains soft-deleted rows, so linking would throw.
+     * already holds a live row on this event. A soft-deleted row (a cleared
+     * slot) is not a conflict: callers revive or release it before writing.
      */
     private function resolveRegisteredSub(?string $email, int $eventId, ?int $exceptMemberId = null): ?int
     {
@@ -245,8 +297,7 @@ class EventDataService
             return null;
         }
 
-        $conflict = EventMember::withTrashed()
-            ->where('event_id', $eventId)
+        $conflict = EventMember::where('event_id', $eventId)
             ->where('user_id', $user->id)
             ->when($exceptMemberId, fn ($q) => $q->where('id', '!=', $exceptMemberId))
             ->exists();
@@ -377,7 +428,7 @@ class EventDataService
             'venue_address'   => $event->resolved_venue_address,
             'status'          => $event->eventable?->status ?? null,
             'is_cancelled'    => $event->isCancelledRehearsal(),
-            'roster_status'   => $this->rosterStatusFromRaw($members),
+            'roster_status'   => $this->rosterStatusFromRaw($members, $event),
             'live_session_id' => $liveSession?->id,
         ];
     }

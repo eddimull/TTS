@@ -21,6 +21,7 @@ use App\Services\UserEventsService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 class EventsController extends Controller
@@ -64,7 +65,7 @@ class EventsController extends Controller
                         ->whereHas('eventable', fn ($rq) => $rq->where('band_id', $band->id));
                 });
             })
-            ->with(['eventable', 'type'])
+            ->with(['eventable', 'type', 'roster.slots'])
             ->orderBy('date')->orderBy('start_time')
             ->get();
 
@@ -80,7 +81,7 @@ class EventsController extends Controller
 
             $membersByEvent = EventMember::whereIn('event_id', $eventIds)
                 ->whereNull('deleted_at')
-                ->get(['event_id', 'user_id', 'roster_member_id', 'name'])
+                ->get(['event_id', 'user_id', 'roster_member_id', 'name', 'slot_id'])
                 ->groupBy('event_id');
         }
 
@@ -202,14 +203,18 @@ class EventsController extends Controller
             abort(403);
         }
 
-        if ($memberId === 0) {
-            $member = $this->eventData->createSlotAssignment($request, $event, $band);
-        } else {
+        $member = DB::transaction(function () use ($request, $event, $band, $memberId) {
+            if ($memberId === 0) {
+                return $this->eventData->createSlotAssignment($request, $event, $band);
+            }
+
             // withTrashed: clearing a slot soft-deletes its row, and a client
             // holding the pre-clear id may assign straight back into it.
             $member = EventMember::withTrashed()->where('event_id', $event->id)->findOrFail($memberId);
             $this->eventData->updateSlotAssignment($request, $member);
-        }
+
+            return $member;
+        });
 
         return response()->json(['message' => 'Sub assigned.', 'member_id' => $member->id]);
     }

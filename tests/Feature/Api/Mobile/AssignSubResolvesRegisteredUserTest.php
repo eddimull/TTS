@@ -144,18 +144,18 @@ class AssignSubResolvesRegisteredUserTest extends TestCase
         $this->assertNull($this->existingMember->fresh()->user_id);
     }
 
-    public function test_conflicting_row_on_same_event_leaves_user_id_null(): void
+    public function test_live_conflicting_row_on_same_event_leaves_user_id_null(): void
     {
         $subUser = User::factory()->create(['email' => 'dupe.sub@example.com']);
 
-        // The unique index on (event_id, user_id) still contains soft-deleted
-        // rows — resolving the user here would blow up on restore/insert.
+        // The user already holds a live row on this event; linking a second
+        // one would violate the (event_id, user_id) unique index.
         EventMember::create([
             'event_id' => $this->event->id,
             'band_id'  => $this->band->id,
             'user_id'  => $subUser->id,
-            'name'     => 'Old row',
-        ])->delete();
+            'name'     => 'Live row',
+        ]);
 
         $this->assignSub($this->existingMember->id, [
             'name'  => 'Dupe Sub',
@@ -163,5 +163,28 @@ class AssignSubResolvesRegisteredUserTest extends TestCase
         ])->assertOk();
 
         $this->assertNull($this->existingMember->fresh()->user_id);
+    }
+
+    public function test_soft_deleted_row_on_same_event_does_not_block_linking(): void
+    {
+        $subUser = User::factory()->create(['email' => 'cleared.sub@example.com']);
+
+        // A cleared slot leaves a soft-deleted row that still sits in the
+        // unique index; it is released rather than treated as a conflict.
+        $old = EventMember::create([
+            'event_id' => $this->event->id,
+            'band_id'  => $this->band->id,
+            'user_id'  => $subUser->id,
+            'name'     => 'Old row',
+        ]);
+        $old->delete();
+
+        $this->assignSub($this->existingMember->id, [
+            'name'  => 'Cleared Sub',
+            'email' => 'cleared.sub@example.com',
+        ])->assertOk();
+
+        $this->assertEquals($subUser->id, $this->existingMember->fresh()->user_id);
+        $this->assertNull(EventMember::withTrashed()->find($old->id)->user_id);
     }
 }
