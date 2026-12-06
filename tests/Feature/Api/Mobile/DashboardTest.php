@@ -211,6 +211,31 @@ class DashboardTest extends TestCase
         $this->assertCount(1, $older->json('events'), 'expected the 45-day-old event in the load-older window');
     }
 
+    public function test_load_older_accepts_the_iso_datetime_the_app_sends(): void
+    {
+        $user = User::factory()->create();
+        $band = Bands::factory()->create();
+        $band->owners()->create(['user_id' => $user->id]);
+
+        $eventType = EventTypes::factory()->create();
+        $booking = Bookings::factory()->create(['band_id' => $band->id]);
+        Events::factory()->create([
+            'eventable_id'   => $booking->id,
+            'eventable_type' => 'App\\Models\\Bookings',
+            'event_type_id'  => $eventType->id,
+            'date'           => now()->subDays(45)->format('Y-m-d'),
+        ]);
+
+        $token = $user->createToken('test-device')->plainTextToken;
+
+        // Dart's DateTime.toIso8601String() for a local midnight.
+        $before = now()->subDays(30)->toDateString() . 'T00:00:00.000';
+        $older = $this->withToken($token)->getJson("/api/mobile/dashboard/load-older?before_date={$before}");
+
+        $older->assertOk();
+        $this->assertCount(1, $older->json('events'), 'a datetime before_date must page back like a plain date');
+    }
+
     public function test_load_older_returns_empty_when_before_date_missing(): void
     {
         $user = User::factory()->create();
@@ -562,6 +587,45 @@ class DashboardTest extends TestCase
 
         $response = $this->withToken($token)
             ->getJson("/api/mobile/dashboard/load-older?before_date={$garbage}");
+
+        $response->assertOk();
+        $this->assertSame([], $response->json('events'));
+    }
+
+    public static function garbageDatetimeProvider(): array
+    {
+        return [
+            'bare T'           => ['2026-11-06T'],
+            'dot only'         => ['2026-11-06T.'],
+            'impossible time'  => ['2026-11-06T99:99:99'],
+            'no seconds'       => ['2026-11-06T00:00'],
+            'impossible date'  => ['2026-02-31T00:00:00.000'],
+        ];
+    }
+
+    /**
+     * @dataProvider garbageDatetimeProvider
+     */
+    public function test_load_older_returns_empty_for_malformed_datetime_before_date(string $garbage): void
+    {
+        $user = User::factory()->create();
+        $band = Bands::factory()->create();
+        $band->owners()->create(['user_id' => $user->id]);
+
+        $eventType = EventTypes::factory()->create();
+        $booking = Bookings::factory()->create(['band_id' => $band->id]);
+        // Inside the window a valid 2026-11-06 bound would cover.
+        Events::factory()->create([
+            'eventable_id'   => $booking->id,
+            'eventable_type' => 'App\\Models\\Bookings',
+            'event_type_id'  => $eventType->id,
+            'date'           => '2026-10-20',
+        ]);
+
+        $token = $user->createToken('test-device')->plainTextToken;
+
+        $response = $this->withToken($token)
+            ->getJson('/api/mobile/dashboard/load-older?before_date=' . urlencode($garbage));
 
         $response->assertOk();
         $this->assertSame([], $response->json('events'));
