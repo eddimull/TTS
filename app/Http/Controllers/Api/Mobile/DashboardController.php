@@ -40,6 +40,22 @@ class DashboardController extends Controller
         return $date->toDateString() === $value ? $date : null;
     }
 
+    /**
+     * The date part of an ISO-8601 local datetime ("2026-11-06T00:00:00.000"),
+     * or the value unchanged. Released app versions send load-older's bound in
+     * that form (Dart's DateTime.toIso8601String()); rejecting it returned an
+     * empty window, which the app reads as "no more history" and stops paging
+     * back. The date part itself is still validated by parseDateParam().
+     */
+    private static function datePart(mixed $value): mixed
+    {
+        if (is_string($value) && preg_match('/^(\d{4}-\d{2}-\d{2})T[\d:.]+$/', $value, $m)) {
+            return $m[1];
+        }
+
+        return $value;
+    }
+
     /** Cap a forward-looking bound at the horizon so clients cannot request decades. */
     private static function clampForward(Carbon $date): Carbon
     {
@@ -105,7 +121,7 @@ class DashboardController extends Controller
     {
         // A missing or malformed bound is treated leniently: an empty window,
         // not an error. The calendar simply back-fetches nothing.
-        $beforeDate = self::parseDateParam($request->input('before_date'));
+        $beforeDate = self::parseDateParam(self::datePart($request->input('before_date')));
 
         if (! $beforeDate) {
             return response()->json(['events' => []]);
