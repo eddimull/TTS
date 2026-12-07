@@ -773,8 +773,10 @@ class BookingsController extends Controller
         // Load payout configuration and calculate payouts
         $payoutConfig = null;
         $payoutResult = null;
+        // Individual adjustments can pay people even when the gross is $0.
+        $hasMemberAdjustments = $payout->memberAdjustments()->exists();
 
-        if ($adjustedTotal > 0) {
+        if ($adjustedTotal > 0 || $hasMemberAdjustments) {
             // Use stored config if exists, otherwise use active config
             if ($payout->payout_config_id) {
                 $payoutConfig = \App\Models\BandPayoutConfig::where('id', $payout->payout_config_id)
@@ -793,7 +795,7 @@ class BookingsController extends Controller
 
             if ($payoutConfig) {
                 // Calculate payouts with attendance data from all events
-                $payoutResult = $payoutConfig->calculatePayouts($adjustedTotal, null, $booking);
+                $payoutResult = $payoutConfig->calculatePayouts(max($adjustedTotal, 0), null, $booking);
 
                 // Store calculation result and config ID in payout record
                 $payout->payout_config_id = $payoutConfig->id;
@@ -1059,8 +1061,8 @@ class BookingsController extends Controller
 
         // Recalculate payouts with the new configuration
         $adjustedTotal = $payout->adjusted_amount_float;
-        if ($adjustedTotal > 0) {
-            $payoutResult = $payoutConfig->calculatePayouts($adjustedTotal, null, $booking);
+        if ($adjustedTotal > 0 || $payout->memberAdjustments()->exists()) {
+            $payoutResult = $payoutConfig->calculatePayouts(max($adjustedTotal, 0), null, $booking);
             $payout->calculation_result = $payoutResult;
         }
 

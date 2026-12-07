@@ -113,8 +113,12 @@ class BandPayoutConfig extends Model
      *                  proportion to their pay.
      * - everyone_else: everyone else being paid gives it up, in proportion.
      *
-     * When a payout_group/everyone_else source has nobody to take from, the
-     * amount comes out of the unallocated remainder and a warning is added.
+     * Money moves in whole cents: donor shares are floored and the leftover
+     * cents go to the largest remainders, so deductions always sum exactly to
+     * the adjustment. The recipient's own rows (they may be paid by several
+     * groups) never fund their adjustment. When a payout_group/everyone_else
+     * source has nobody to take from, the amount comes out of the unallocated
+     * remainder and a warning is added.
      */
     public function applyMemberAdjustments(array $result, iterable $adjustments): array
     {
@@ -131,10 +135,11 @@ class BandPayoutConfig extends Model
             ->mapWithKeys(fn ($s) => [$s['source'].':'.($s['node_id'] ?? '') => $s['label']]);
 
         foreach ($adjustments as $adjustment) {
-            $amount = (float) $adjustment->amount;
-            if ($amount == 0.0) {
+            $amountCents = (int) round(((float) $adjustment->amount) * 100);
+            if ($amountCents === 0) {
                 continue;
             }
+            $amount = $amountCents / 100;
 
             $recipient = $this->findPayoutIndex($payouts, $adjustment);
             if ($recipient === null) {
@@ -143,12 +148,14 @@ class BandPayoutConfig extends Model
                     'name' => $adjustment->recipient_name,
                     'user_id' => $adjustment->user_id,
                     'roster_member_id' => $adjustment->roster_member_id,
+                    'event_member_id' => $adjustment->event_member_id,
                     'role' => null,
                     'amount' => 0.0,
                     'payout_type' => 'adjustment',
                 ];
                 $recipient = array_key_last($payouts);
             }
+            $recipientRows = $this->samePersonIndexes($payouts, $recipient);
 
             $source = $adjustment->source;
             $label = $sourceLabels[$source.':'.($adjustment->source_node_id ?? '')] ?? null;
@@ -163,21 +170,18 @@ class BandPayoutConfig extends Model
                 $result['total_member_payout'] += $amount;
             } else {
                 $donors = [];
-                if ($source === PayoutMemberAdjustment::SOURCE_PAYOUT_GROUP) {
-                    foreach ($payouts as $i => $p) {
-                        if ($i !== $recipient && ($p['node_id'] ?? null) === $adjustment->source_node_id && $p['amount'] > 0) {
-                            $donors[] = $i;
-                        }
+                foreach ($payouts as $i => $p) {
+                    if (in_array($i, $recipientRows, true) || $p['amount'] <= 0) {
+                        continue;
                     }
-                    if ($label === null) {
-                        $label = 'Payout group (no longer in this config)';
+                    if ($source === PayoutMemberAdjustment::SOURCE_PAYOUT_GROUP
+                        && ($p['node_id'] ?? null) !== $adjustment->source_node_id) {
+                        continue;
                     }
-                } else {
-                    foreach ($payouts as $i => $p) {
-                        if ($i !== $recipient && $p['amount'] > 0) {
-                            $donors[] = $i;
-                        }
-                    }
+                    $donors[] = $i;
+                }
+                if ($source === PayoutMemberAdjustment::SOURCE_PAYOUT_GROUP && $label === null) {
+                    $label = 'Payout group (no longer in this config)';
                 }
 
                 if ($donors === []) {
@@ -191,11 +195,13 @@ class BandPayoutConfig extends Model
                         $adjustment->recipient_name
                     );
                 } else {
-                    $pool = array_sum(array_map(fn ($i) => $payouts[$i]['amount'], $donors));
+                    $weights = [];
                     foreach ($donors as $i) {
-                        $share = $pool > 0 ? $amount * $payouts[$i]['amount'] / $pool : $amount / count($donors);
-                        $payouts[$i]['amount'] = round($payouts[$i]['amount'] - $share, 2);
-                        $payouts[$i]['adjustment_deduction'] = round(($payouts[$i]['adjustment_deduction'] ?? 0) + $share, 2);
+                        $weights[$i] = (int) round($payouts[$i]['amount'] * 100);
+                    }
+                    foreach ($this->splitCents($amountCents, $weights) as $i => $shareCents) {
+                        $payouts[$i]['amount'] = round($payouts[$i]['amount'] - $shareCents / 100, 2);
+                        $payouts[$i]['adjustment_deduction'] = round(($payouts[$i]['adjustment_deduction'] ?? 0) + $shareCents / 100, 2);
                     }
                 }
             }
@@ -203,7 +209,7 @@ class BandPayoutConfig extends Model
             $payouts[$recipient]['amount'] = round($payouts[$recipient]['amount'] + $amount, 2);
             $entry = [
                 'id' => $adjustment->id,
-                'amount' => round($amount, 2),
+                'amount' => $amount,
                 'source' => $source,
                 'source_node_id' => $adjustment->source_node_id,
                 'source_label' => $label ?? $source,
@@ -215,13 +221,74 @@ class BandPayoutConfig extends Model
         }
 
         $result['member_payouts'] = $payouts;
+        $result['total_member_payout'] = round($result['total_member_payout'], 2);
+        $result['remaining'] = round($result['remaining'], 2);
 
-        return $result;
+        return $this->syncPaymentGroupPayouts($result);
+    }
+
+    /**
+     * Split [cents] across [weights] (index => weight) in whole cents, in
+     * proportion to the weights. Shares are floored and the leftover cents go
+     * to the largest remainders (ties to the earliest index), so they always
+     * sum to exactly [cents]. Works for negative amounts too.
+     */
+    private function splitCents(int $cents, array $weights): array
+    {
+        $sign = $cents < 0 ? -1 : 1;
+        $cents = abs($cents);
+        $total = array_sum($weights);
+
+        $shares = [];
+        $remainders = [];
+        foreach ($weights as $i => $w) {
+            $exact = $total > 0 ? $cents * $w / $total : $cents / count($weights);
+            $shares[$i] = (int) floor($exact);
+            $remainders[$i] = $exact - $shares[$i];
+        }
+
+        $left = $cents - array_sum($shares);
+        $order = array_keys($remainders);
+        usort($order, fn ($a, $b) => [$remainders[$b], $a] <=> [$remainders[$a], $b]);
+        foreach ($order as $i) {
+            if ($left <= 0) {
+                break;
+            }
+            $shares[$i]++;
+            $left--;
+        }
+
+        return array_map(fn ($c) => $c * $sign, $shares);
+    }
+
+    /**
+     * Indexes of every member_payouts row for the same person as row [index]
+     * (someone can be paid by more than one group).
+     */
+    private function samePersonIndexes(array $payouts, int $index): array
+    {
+        $person = $payouts[$index];
+        $same = fn ($p) => match (true) {
+            !empty($person['roster_member_id']) => ($p['roster_member_id'] ?? null) == $person['roster_member_id'],
+            !empty($person['user_id']) => ($p['user_id'] ?? null) == $person['user_id'],
+            !empty($person['event_member_id']) => ($p['event_member_id'] ?? null) == $person['event_member_id'],
+            default => empty($p['user_id']) && ($p['name'] ?? null) === ($person['name'] ?? null),
+        };
+
+        $indexes = [];
+        foreach ($payouts as $i => $p) {
+            if ($i === $index || $same($p)) {
+                $indexes[] = $i;
+            }
+        }
+
+        return $indexes;
     }
 
     /**
      * Index of the adjustment's recipient in member_payouts, matching by
-     * roster member, then account, then name (for unlinked subs).
+     * roster member, then account, then the picked event member (unlinked
+     * subs), then name.
      */
     private function findPayoutIndex(array $payouts, PayoutMemberAdjustment $adjustment): ?int
     {
@@ -232,7 +299,11 @@ class BandPayoutConfig extends Model
         if ($adjustment->user_id) {
             $matchers[] = fn ($p) => ($p['user_id'] ?? null) == $adjustment->user_id;
         }
-        $matchers[] = fn ($p) => empty($p['user_id']) && ($p['name'] ?? null) === $adjustment->recipient_name;
+        if ($adjustment->event_member_id) {
+            $matchers[] = fn ($p) => ($p['event_member_id'] ?? null) == $adjustment->event_member_id;
+        }
+        $matchers[] = fn ($p) => empty($p['user_id']) && empty($p['event_member_id'])
+            && ($p['name'] ?? null) === $adjustment->recipient_name;
 
         foreach ($matchers as $match) {
             foreach ($payouts as $i => $p) {
@@ -243,6 +314,57 @@ class BandPayoutConfig extends Model
         }
 
         return null;
+    }
+
+    /**
+     * Legacy payment-group configs are displayed from payment_group_payouts,
+     * so copy adjusted amounts back into it and list adjustment-only
+     * recipients in their own group.
+     */
+    private function syncPaymentGroupPayouts(array $result): array
+    {
+        if (empty($result['payment_group_payouts'])) {
+            return $result;
+        }
+
+        $extra = [];
+        foreach ($result['member_payouts'] as $p) {
+            $gi = $p['group_index'] ?? null;
+            $pi = $p['group_payout_index'] ?? null;
+            if ($gi !== null && $pi !== null && isset($result['payment_group_payouts'][$gi]['payouts'][$pi])) {
+                $result['payment_group_payouts'][$gi]['payouts'][$pi]['amount'] = $p['amount'];
+                foreach (['adjustments', 'adjustment_deduction'] as $key) {
+                    if (isset($p[$key])) {
+                        $result['payment_group_payouts'][$gi]['payouts'][$pi][$key] = $p[$key];
+                    }
+                }
+            } elseif (($p['payout_type'] ?? null) === 'adjustment') {
+                $extra[] = [
+                    'user_name' => $p['name'],
+                    'user_id' => $p['user_id'],
+                    'amount' => $p['amount'],
+                    'payout_type' => 'adjustment',
+                    'adjustments' => $p['adjustments'] ?? [],
+                ];
+            }
+        }
+
+        foreach (array_keys($result['payment_group_payouts']) as $gi) {
+            $result['payment_group_payouts'][$gi]['total'] = round(
+                array_sum(array_column($result['payment_group_payouts'][$gi]['payouts'] ?? [], 'amount')),
+                2
+            );
+        }
+
+        if ($extra !== []) {
+            $result['payment_group_payouts'][] = [
+                'group_name' => 'Individual adjustments',
+                'payouts' => $extra,
+                'total' => round(array_sum(array_column($extra, 'amount')), 2),
+            ];
+        }
+
+        return $result;
     }
 
     /**
@@ -395,6 +517,7 @@ class BandPayoutConfig extends Model
                                     'name' => $attendance['name'],
                                     'user_id' => $attendance['user_id'],
                                     'roster_member_id' => $attendance['roster_member_id'],
+                                    'event_member_id' => $attendance['event_member_id'] ?? null,
                                     'role' => $attendance['role'] ?? null,
                                     'amount' => max($amount, $this->minimum_payout),
                                     'payout_type' => 'attendance_weighted',
@@ -451,6 +574,7 @@ class BandPayoutConfig extends Model
                                             'name' => $attendance['name'],
                                             'user_id' => $attendance['user_id'],
                                             'roster_member_id' => $attendance['roster_member_id'],
+                                            'event_member_id' => $attendance['event_member_id'] ?? null,
                                             'role' => $attendance['role'] ?? null,
                                             'amount' => max($amount, $this->minimum_payout),
                                             'payout_type' => 'attendance_weighted_tiered',
@@ -527,10 +651,15 @@ class BandPayoutConfig extends Model
             $groupPayoutResult = $group->calculateGroupPayout($groupAllocation, $attendanceData);
             
             $result['payment_group_payouts'][] = $groupPayoutResult;
+            $groupIndex = array_key_last($result['payment_group_payouts']);
             
             // Add to member payouts
-            foreach ($groupPayoutResult['payouts'] as $payout) {
+            foreach ($groupPayoutResult['payouts'] as $payoutIndex => $payout) {
                 $result['member_payouts'][] = [
+                    // Position in payment_group_payouts, so per-person
+                    // adjustments can be copied back into the breakdown.
+                    'group_index' => $groupIndex,
+                    'group_payout_index' => $payoutIndex,
                     'type' => 'payment_group',
                     'group_name' => $group->name,
                     'name' => $payout['user_name'],
@@ -662,6 +791,9 @@ class BandPayoutConfig extends Model
                     }
 
                     $attendance[$key] = [
+                        // Only set for people with no account or roster link,
+                        // who are otherwise told apart only by name.
+                        'event_member_id' => str_starts_with($key, 'event_member_') ? $eventMember->id : null,
                         'roster_member_id' => $eventMember->roster_member_id,
                         'user_id' => $eventMember->user_id,
                         'name' => $eventMember->display_name,
@@ -1012,6 +1144,7 @@ class BandPayoutConfig extends Model
                             'name' => $member['name'],
                             'user_id' => $member['user_id'],
                             'roster_member_id' => $member['roster_member_id'],
+                            'event_member_id' => $member['event_member_id'] ?? null,
                             'role' => $member['role'],
                             'amount' => max($memberAmount, $this->minimum_payout),
                             'payout_type' => 'fixed',
@@ -1031,6 +1164,7 @@ class BandPayoutConfig extends Model
                             'name' => $member['name'],
                             'user_id' => $member['user_id'],
                             'roster_member_id' => $member['roster_member_id'],
+                            'event_member_id' => $member['event_member_id'] ?? null,
                             'role' => $member['role'],
                             'amount' => max($perMemberAmount, $this->minimum_payout),
                             'payout_type' => 'equal_split',

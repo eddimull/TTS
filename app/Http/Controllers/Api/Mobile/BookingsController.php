@@ -773,10 +773,13 @@ class BookingsController extends Controller
         ]);
 
         $adjustedTotal = $payout->adjusted_amount_float;
+        // Individual adjustments can pay people even when the gross is $0
+        // (e.g. a tip as extra income on a free gig).
+        $hasMemberAdjustments = $payout->memberAdjustments()->exists();
 
         // Use stored config if exists, otherwise fall back to active config.
         $config = null;
-        if ($adjustedTotal > 0) {
+        if ($adjustedTotal > 0 || $hasMemberAdjustments) {
             if ($payout->payout_config_id) {
                 $config = \App\Models\BandPayoutConfig::where('id', $payout->payout_config_id)
                     ->where('band_id', $band->id)
@@ -793,8 +796,8 @@ class BookingsController extends Controller
             }
         }
 
-        $result = ($config && $adjustedTotal > 0)
-            ? $config->calculatePayouts($adjustedTotal, null, $booking)
+        $result = ($config && ($adjustedTotal > 0 || $hasMemberAdjustments))
+            ? $config->calculatePayouts(max($adjustedTotal, 0), null, $booking)
             : null;
 
         $events = $booking->events->map(fn ($e) => [
@@ -979,6 +982,8 @@ class BookingsController extends Controller
             ])
             ->log('payout_member_adjustment_added');
 
+        $this->refreshCalculationResult($payout, $band, $booking);
+
         return response()->json([
             'member_adjustment' => $this->formatMemberAdjustment($adjustment->load('creator')),
         ], 201);
@@ -1007,7 +1012,27 @@ class BookingsController extends Controller
             ])
             ->log('payout_member_adjustment_removed');
 
+        $this->refreshCalculationResult($payout, $band, $booking);
+
         return response()->json(['message' => 'Adjustment removed']);
+    }
+
+    /**
+     * Recalculate the payout's cached calculation_result (read first by user
+     * stats) so it reflects a just-changed individual adjustment.
+     */
+    private function refreshCalculationResult(\App\Models\Payout $payout, Bands $band, Bookings $booking): void
+    {
+        $config = $this->resolvePayoutConfig($payout, $band);
+        if (!$config) {
+            return;
+        }
+
+        $booking->unsetRelation('payout');
+        $booking->load(['events.eventMembers.rosterMember', 'events.eventMembers.user']);
+
+        $payout->calculation_result = $config->calculatePayouts(max($payout->adjusted_amount_float, 0), null, $booking);
+        $payout->save();
     }
 
     private function formatMemberAdjustment(\App\Models\PayoutMemberAdjustment $a): array
@@ -1066,7 +1091,9 @@ class BookingsController extends Controller
 
         $payout->payout_config_id = $config->id;
         $adjustedTotal = $payout->adjusted_amount_float;
-        $result = $adjustedTotal > 0 ? $config->calculatePayouts($adjustedTotal, null, $booking) : null;
+        $result = ($adjustedTotal > 0 || $payout->memberAdjustments()->exists())
+            ? $config->calculatePayouts(max($adjustedTotal, 0), null, $booking)
+            : null;
         $payout->calculation_result = $result;
         $payout->save();
 
