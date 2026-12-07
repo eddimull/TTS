@@ -108,6 +108,7 @@ class UserStatsService
                 ->whereIn('status', ['confirmed', 'pending'])
                 ->with([
                     'payout.adjustments',
+                    'payout.memberAdjustments',
                     'events.eventMembers.bandRole',
                     'events.eventMembers.rosterMember.bandRole',
                     'events.eventMembers.rosterMember.user',
@@ -389,6 +390,12 @@ class UserStatsService
                 'members' => $band->members_count ?? (isset($band->members_count) ? $band->members_count : $band->members()->count()),
             ];
             $distribution = $payoutConfig->calculatePayouts($bookingPrice, $memberCounts);
+            // This path has no booking-aware attendance, so apply the
+            // booking's individual adjustments explicitly.
+            $distribution = $payoutConfig->applyMemberAdjustments(
+                $distribution,
+                $payout?->memberAdjustments ?? collect()
+            );
 
             // Check if payouts have user_ids (payment groups) or not (old equal split)
             $hasUserIds = !empty($distribution['member_payouts']) && isset($distribution['member_payouts'][0]['user_id']);

@@ -289,4 +289,138 @@ class PayoutMemberAdjustmentTest extends TestCase
 
         $this->assertEquals(400, \App\Models\Payout::amountForUserInResult($result, User::find($this->singer->user_id)));
     }
+
+    public function test_adjustment_shows_when_the_gross_is_zero(): void
+    {
+        $this->adjust(['amount' => 75, 'source' => 'extra_income', 'reason' => 'Tip'])->assertCreated();
+        // A free gig: the gross is overridden down to $0.
+        $payout = $this->booking->fresh()->payout;
+        $payout->adjustments()->create(['amount' => -2000, 'description' => 'Free gig', 'created_by' => $this->owner->id]);
+        $payout->recalculateAdjustedAmount();
+
+        $result = $this->payoutResult();
+
+        // Before, a $0 gross skipped the calculation entirely (result null).
+        $this->assertNotNull($result);
+        $this->assertEquals(75, $result['total_amount']);
+        $singer = collect($result['member_payouts'])->firstWhere('name', 'Singer');
+        $this->assertSame('Tip', $singer['adjustments'][0]['reason']);
+    }
+
+    public function test_recipient_does_not_fund_their_own_adjustment(): void
+    {
+        $performer1 = EventMember::where('event_id', $this->event->id)->whereNotNull('roster_member_id')->orderBy('id')->first();
+
+        $this->adjust([
+            'event_member_id' => $performer1->id,
+            'amount' => 300,
+            'source' => 'payout_group',
+            'source_node_id' => 'performers',
+        ])->assertCreated();
+
+        $result = $this->payoutResult();
+
+        $this->assertEquals(700, $this->amountFor($result, 'Performer 1'));
+        foreach (range(2, 4) as $i) {
+            $this->assertEquals(300, $this->amountFor($result, "Performer {$i}"));
+        }
+        $this->assertEquals(1800, $result['total_member_payout']);
+    }
+
+    public function test_odd_cents_are_conserved(): void
+    {
+        $this->adjust(['amount' => 0.03, 'source' => 'payout_group', 'source_node_id' => 'performers'])->assertCreated();
+
+        $result = $this->payoutResult();
+
+        $sum = collect($result['member_payouts'])->sum(fn ($p) => round($p['amount'] * 100));
+        $this->assertSame(180000, (int) $sum);
+        $this->assertEquals(200.03, $this->amountFor($result, 'Singer'));
+    }
+
+    public function test_same_named_unlinked_subs_are_told_apart(): void
+    {
+        $first = EventMember::create([
+            'event_id' => $this->event->id, 'band_id' => $this->band->id,
+            'name' => 'Drum sub', 'attendance_status' => 'attended',
+        ]);
+        $second = EventMember::create([
+            'event_id' => $this->event->id, 'band_id' => $this->band->id,
+            'name' => 'Drum sub', 'attendance_status' => 'attended',
+        ]);
+
+        $this->adjust(['event_member_id' => $second->id, 'amount' => 50, 'source' => 'band_cut'])->assertCreated();
+
+        $rows = collect($this->payoutResult()['member_payouts'])->where('name', 'Drum sub')->values();
+        $byEventMember = $rows->keyBy('event_member_id');
+        $this->assertEquals(200, $byEventMember[$first->id]['amount']);
+        $this->assertEquals(250, $byEventMember[$second->id]['amount']);
+    }
+
+    public function test_cached_calculation_result_is_refreshed(): void
+    {
+        $this->payoutResult();
+        $id = $this->adjust(['amount' => 200, 'source' => 'payout_group', 'source_node_id' => 'performers'])
+            ->assertCreated()->json('member_adjustment.id');
+
+        $cached = $this->booking->fresh()->payout->calculation_result;
+        $this->assertEquals(400, $this->amountFor($cached, 'Singer'));
+
+        $this->api()->deleteJson($this->url("/member-adjustments/{$id}"))->assertOk();
+
+        $cached = $this->booking->fresh()->payout->calculation_result;
+        $this->assertEquals(200, $this->amountFor($cached, 'Singer'));
+    }
+
+    public function test_legacy_payment_group_display_is_synced(): void
+    {
+        $config = new BandPayoutConfig(['band_id' => $this->band->id]);
+        $result = [
+            'total_amount' => 1000, 'distributable_amount' => 1000, 'band_cut' => 0,
+            'total_member_payout' => 1000, 'remaining' => 0,
+            'member_payouts' => [
+                ['name' => 'A', 'user_id' => 1, 'amount' => 500.0, 'group_index' => 0, 'group_payout_index' => 0],
+                ['name' => 'B', 'user_id' => 2, 'amount' => 500.0, 'group_index' => 0, 'group_payout_index' => 1],
+            ],
+            'payment_group_payouts' => [[
+                'group_name' => 'Players',
+                'payouts' => [
+                    ['user_name' => 'A', 'user_id' => 1, 'amount' => 500.0],
+                    ['user_name' => 'B', 'user_id' => 2, 'amount' => 500.0],
+                ],
+                'total' => 1000,
+            ]],
+        ];
+        $toA = new PayoutMemberAdjustment([
+            'user_id' => 1, 'recipient_name' => 'A', 'amount' => 100, 'source' => 'everyone_else',
+        ]);
+        $toNewcomer = new PayoutMemberAdjustment([
+            'user_id' => 3, 'recipient_name' => 'C', 'amount' => 20, 'source' => 'extra_income',
+        ]);
+
+        $out = $config->applyMemberAdjustments($result, [$toA, $toNewcomer]);
+
+        $group = $out['payment_group_payouts'][0];
+        $this->assertEquals(600, $group['payouts'][0]['amount']);
+        $this->assertEquals(400, $group['payouts'][1]['amount']);
+        $this->assertEquals(1000, $group['total']);
+        $this->assertSame('Individual adjustments', $out['payment_group_payouts'][1]['group_name']);
+        $this->assertEquals(20, $out['payment_group_payouts'][1]['total']);
+    }
+
+    public function test_payout_events_name_unregistered_roster_members(): void
+    {
+        $roster = Roster::where('band_id', $this->band->id)->first();
+        $rm = RosterMember::factory()->create(['roster_id' => $roster->id, 'user_id' => null, 'name' => 'Guest Keys']);
+        $em = EventMember::create([
+            'event_id' => $this->event->id, 'band_id' => $this->band->id,
+            'roster_member_id' => $rm->id, 'attendance_status' => 'attended',
+        ]);
+
+        $member = collect($this->api()->getJson($this->url())->assertOk()->json('events.0.members'))
+            ->firstWhere('id', $em->id);
+
+        $this->assertSame('Guest Keys', $member['name']);
+        $this->assertSame($rm->id, $member['roster_member_id']);
+    }
 }
