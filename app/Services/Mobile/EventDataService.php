@@ -187,9 +187,10 @@ class EventDataService
             $data['name']             = $rosterMember->displayName;
             $data['email']            = $rosterMember->displayEmail;
         } elseif ($request->filled('name')) {
-            $data['name']    = $request->input('name');
-            $data['email']   = $request->input('email');
-            $data['user_id'] = $this->resolveRegisteredSub($request->input('email'), $event->id);
+            $data['roster_member_id'] = null;
+            $data['name']             = $request->input('name');
+            $data['email']            = $request->input('email');
+            $data['user_id']          = $this->resolveRegisteredSub($request->input('email'), $event->id);
         } else {
             abort(422, 'Provide roster_member_id or name for new slot assignment.');
         }
@@ -268,9 +269,22 @@ class EventDataService
 
     /**
      * Apply [attrs] to [member] and clear its soft delete in a single save.
+     *
+     * A cleared (trashed) row is a fresh assignment, not the old one coming
+     * back: anything [attrs] does not set is reset, so a previous roster
+     * member link, payout or notes are not carried over.
      */
     private function reviveWith(EventMember $member, array $attrs): void
     {
+        if ($member->trashed()) {
+            $attrs += [
+                'roster_member_id' => null,
+                'phone'            => null,
+                'payout_amount'    => null,
+                'notes'            => null,
+            ];
+        }
+
         $member->fill($attrs);
         $member->{$member->getDeletedAtColumn()} = null;
         $member->save();

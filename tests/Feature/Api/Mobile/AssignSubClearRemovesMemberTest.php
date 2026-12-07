@@ -226,4 +226,34 @@ class AssignSubClearRemovesMemberTest extends TestCase
 
         $this->assertSoftDeleted('event_members', ['id' => $this->member->id]);
     }
+
+    public function test_cleared_roster_member_re_added_as_custom_sub_is_a_sub(): void
+    {
+        $player = User::find($this->member->user_id);
+        $this->member->update(['payout_amount' => 25000, 'notes' => 'Bring the snare']);
+        $this->assignSub($this->member->id, ['clear' => true])->assertOk();
+
+        // The same person comes back as a custom sub (name/email), not via
+        // the roster member: the revived row must not keep the roster link.
+        $this->assignSub(0, [
+            'slot_id' => $this->slot->id,
+            'name'    => 'Typed Name',
+            'email'   => $player->email,
+        ])->assertOk();
+
+        $fresh = $this->member->fresh();
+        $this->assertFalse($fresh->trashed());
+        $this->assertEquals($player->id, $fresh->user_id);
+        $this->assertNull($fresh->roster_member_id);
+        $this->assertNull($fresh->payout_amount);
+        $this->assertNull($fresh->notes);
+        $this->assertSame('Typed Name', $fresh->name);
+
+        // A linked custom sub displays under their account name, as any
+        // linked sub does (EventMember::displayName).
+        $row = collect($this->showMembers())->firstWhere('id', $this->member->id);
+        $this->assertTrue($row['is_sub']);
+        $this->assertSame($player->name, $row['name']);
+    }
 }
+
