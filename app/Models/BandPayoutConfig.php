@@ -130,7 +130,9 @@ class BandPayoutConfig extends Model
             return $result;
         }
 
-        $payouts = $result['member_payouts'] ?? [];
+        // Whole cents first, so moving whole cents between rows conserves
+        // the total even when the base split had fractional cents.
+        $payouts = $this->normalizeToCents($result['member_payouts'] ?? []);
         $sourceLabels = collect($this->adjustmentSources())
             ->mapWithKeys(fn ($s) => [$s['source'].':'.($s['node_id'] ?? '') => $s['label']]);
 
@@ -262,18 +264,57 @@ class BandPayoutConfig extends Model
     }
 
     /**
+     * Round each row to whole cents while keeping the rows' total (rounded to
+     * the cent): floor every row, then hand the leftover cents to the largest
+     * fractional parts (ties to the earliest row).
+     */
+    private function normalizeToCents(array $payouts): array
+    {
+        if ($payouts === []) {
+            return $payouts;
+        }
+
+        $floors = [];
+        $fractions = [];
+        foreach ($payouts as $i => $p) {
+            $exact = round(((float) ($p['amount'] ?? 0)) * 100, 6);
+            $floors[$i] = (int) floor($exact);
+            $fractions[$i] = $exact - $floors[$i];
+        }
+
+        $total = (int) round(array_sum(array_map(fn ($p) => (float) ($p['amount'] ?? 0), $payouts)) * 100);
+        $left = $total - array_sum($floors);
+        $order = array_keys($fractions);
+        usort($order, fn ($a, $b) => [$fractions[$b], $a] <=> [$fractions[$a], $b]);
+        foreach ($order as $i) {
+            if ($left <= 0) {
+                break;
+            }
+            $floors[$i]++;
+            $left--;
+        }
+
+        foreach ($payouts as $i => $p) {
+            $payouts[$i]['amount'] = $floors[$i] / 100;
+        }
+
+        return $payouts;
+    }
+
+    /**
      * Indexes of every member_payouts row for the same person as row [index]
-     * (someone can be paid by more than one group).
+     * (someone can be paid by more than one group, e.g. a roster-filtered
+     * group and an all-members group that only knows their account).
      */
     private function samePersonIndexes(array $payouts, int $index): array
     {
         $person = $payouts[$index];
-        $same = fn ($p) => match (true) {
-            !empty($person['roster_member_id']) => ($p['roster_member_id'] ?? null) == $person['roster_member_id'],
-            !empty($person['user_id']) => ($p['user_id'] ?? null) == $person['user_id'],
-            !empty($person['event_member_id']) => ($p['event_member_id'] ?? null) == $person['event_member_id'],
-            default => empty($p['user_id']) && ($p['name'] ?? null) === ($person['name'] ?? null),
-        };
+        $shares = fn ($p, $key) => !empty($person[$key]) && ($p[$key] ?? null) == $person[$key];
+        $same = fn ($p) => $shares($p, 'roster_member_id')
+            || $shares($p, 'user_id')
+            || $shares($p, 'event_member_id')
+            || (empty($person['roster_member_id']) && empty($person['user_id']) && empty($person['event_member_id'])
+                && empty($p['user_id']) && ($p['name'] ?? null) === ($person['name'] ?? null));
 
         $indexes = [];
         foreach ($payouts as $i => $p) {
