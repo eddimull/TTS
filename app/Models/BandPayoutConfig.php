@@ -64,6 +64,192 @@ class BandPayoutConfig extends Model
      */
     public function calculatePayouts(float $totalAmount, ?array $memberCounts = null, ?Bookings $booking = null, ?\Illuminate\Support\Collection $attendanceOverride = null): array
     {
+        $result = $this->calculateBasePayouts($totalAmount, $memberCounts, $booking, $attendanceOverride);
+
+        // Per-person adjustments live on the booking's payout and apply on
+        // top of whichever config type produced the result.
+        $adjustments = $booking?->payout?->memberAdjustments ?? collect();
+
+        return $this->applyMemberAdjustments($result, $adjustments);
+    }
+
+    /**
+     * Payout sources an adjustment can take its money from under this config:
+     * each is ['source' => ..., 'node_id' => ?string, 'label' => string].
+     */
+    public function adjustmentSources(): array
+    {
+        $sources = [
+            ['source' => PayoutMemberAdjustment::SOURCE_EXTRA_INCOME, 'node_id' => null, 'label' => 'Extra income (not in the gross)'],
+            ['source' => PayoutMemberAdjustment::SOURCE_BAND_CUT, 'node_id' => null, 'label' => 'Band cut'],
+        ];
+
+        if ($this->flow_diagram && is_array($this->flow_diagram) && isset($this->flow_diagram['nodes'])) {
+            foreach ($this->flow_diagram['nodes'] as $node) {
+                if (($node['type'] ?? null) !== 'payoutGroup' || ($node['data']['deactivated'] ?? false)) {
+                    continue;
+                }
+                $sources[] = [
+                    'source' => PayoutMemberAdjustment::SOURCE_PAYOUT_GROUP,
+                    'node_id' => (string) $node['id'],
+                    'label' => $node['data']['label'] ?? 'Payout group',
+                ];
+            }
+        }
+
+        $sources[] = ['source' => PayoutMemberAdjustment::SOURCE_EVERYONE_ELSE, 'node_id' => null, 'label' => 'Everyone else being paid'];
+
+        return $sources;
+    }
+
+    /**
+     * Apply per-person adjustments to a calculated payout result.
+     *
+     * Each adjustment adds its amount (signed) to the recipient and takes the
+     * same amount from its source, so the books still balance:
+     * - extra_income:  new money; total and distributable grow by the amount.
+     * - band_cut:      the band cut shrinks by the amount.
+     * - payout_group:  the other people paid by that flow node give it up, in
+     *                  proportion to their pay.
+     * - everyone_else: everyone else being paid gives it up, in proportion.
+     *
+     * When a payout_group/everyone_else source has nobody to take from, the
+     * amount comes out of the unallocated remainder and a warning is added.
+     */
+    public function applyMemberAdjustments(array $result, iterable $adjustments): array
+    {
+        $result['member_adjustments'] = [];
+        $result['adjustment_warnings'] = [];
+
+        $adjustments = collect($adjustments);
+        if ($adjustments->isEmpty()) {
+            return $result;
+        }
+
+        $payouts = $result['member_payouts'] ?? [];
+        $sourceLabels = collect($this->adjustmentSources())
+            ->mapWithKeys(fn ($s) => [$s['source'].':'.($s['node_id'] ?? '') => $s['label']]);
+
+        foreach ($adjustments as $adjustment) {
+            $amount = (float) $adjustment->amount;
+            if ($amount == 0.0) {
+                continue;
+            }
+
+            $recipient = $this->findPayoutIndex($payouts, $adjustment);
+            if ($recipient === null) {
+                $payouts[] = [
+                    'type' => 'adjustment',
+                    'name' => $adjustment->recipient_name,
+                    'user_id' => $adjustment->user_id,
+                    'roster_member_id' => $adjustment->roster_member_id,
+                    'role' => null,
+                    'amount' => 0.0,
+                    'payout_type' => 'adjustment',
+                ];
+                $recipient = array_key_last($payouts);
+            }
+
+            $source = $adjustment->source;
+            $label = $sourceLabels[$source.':'.($adjustment->source_node_id ?? '')] ?? null;
+
+            if ($source === PayoutMemberAdjustment::SOURCE_EXTRA_INCOME) {
+                $result['total_amount'] += $amount;
+                $result['distributable_amount'] += $amount;
+                $result['total_member_payout'] += $amount;
+            } elseif ($source === PayoutMemberAdjustment::SOURCE_BAND_CUT) {
+                $result['band_cut'] -= $amount;
+                $result['distributable_amount'] += $amount;
+                $result['total_member_payout'] += $amount;
+            } else {
+                $donors = [];
+                if ($source === PayoutMemberAdjustment::SOURCE_PAYOUT_GROUP) {
+                    foreach ($payouts as $i => $p) {
+                        if ($i !== $recipient && ($p['node_id'] ?? null) === $adjustment->source_node_id && $p['amount'] > 0) {
+                            $donors[] = $i;
+                        }
+                    }
+                    if ($label === null) {
+                        $label = 'Payout group (no longer in this config)';
+                    }
+                } else {
+                    foreach ($payouts as $i => $p) {
+                        if ($i !== $recipient && $p['amount'] > 0) {
+                            $donors[] = $i;
+                        }
+                    }
+                }
+
+                if ($donors === []) {
+                    // Nobody gives it up, so the payout total grows and the
+                    // unallocated remainder shrinks.
+                    $result['total_member_payout'] += $amount;
+                    $result['remaining'] -= $amount;
+                    $result['adjustment_warnings'][] = sprintf(
+                        '%s for %s: nobody to take it from, so it comes out of the unallocated remainder.',
+                        $label ?? $source,
+                        $adjustment->recipient_name
+                    );
+                } else {
+                    $pool = array_sum(array_map(fn ($i) => $payouts[$i]['amount'], $donors));
+                    foreach ($donors as $i) {
+                        $share = $pool > 0 ? $amount * $payouts[$i]['amount'] / $pool : $amount / count($donors);
+                        $payouts[$i]['amount'] = round($payouts[$i]['amount'] - $share, 2);
+                        $payouts[$i]['adjustment_deduction'] = round(($payouts[$i]['adjustment_deduction'] ?? 0) + $share, 2);
+                    }
+                }
+            }
+
+            $payouts[$recipient]['amount'] = round($payouts[$recipient]['amount'] + $amount, 2);
+            $entry = [
+                'id' => $adjustment->id,
+                'amount' => round($amount, 2),
+                'source' => $source,
+                'source_node_id' => $adjustment->source_node_id,
+                'source_label' => $label ?? $source,
+                'reason' => $adjustment->reason,
+                'recipient_name' => $adjustment->recipient_name,
+            ];
+            $payouts[$recipient]['adjustments'][] = $entry;
+            $result['member_adjustments'][] = $entry;
+        }
+
+        $result['member_payouts'] = $payouts;
+
+        return $result;
+    }
+
+    /**
+     * Index of the adjustment's recipient in member_payouts, matching by
+     * roster member, then account, then name (for unlinked subs).
+     */
+    private function findPayoutIndex(array $payouts, PayoutMemberAdjustment $adjustment): ?int
+    {
+        $matchers = [];
+        if ($adjustment->roster_member_id) {
+            $matchers[] = fn ($p) => ($p['roster_member_id'] ?? null) == $adjustment->roster_member_id;
+        }
+        if ($adjustment->user_id) {
+            $matchers[] = fn ($p) => ($p['user_id'] ?? null) == $adjustment->user_id;
+        }
+        $matchers[] = fn ($p) => empty($p['user_id']) && ($p['name'] ?? null) === $adjustment->recipient_name;
+
+        foreach ($matchers as $match) {
+            foreach ($payouts as $i => $p) {
+                if ($match($p)) {
+                    return $i;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * The config's own payout calculation, before per-person adjustments.
+     */
+    private function calculateBasePayouts(float $totalAmount, ?array $memberCounts, ?Bookings $booking, ?\Illuminate\Support\Collection $attendanceOverride): array
+    {
         // Pre-calculate attendance weights once to avoid repeated queries in sub-methods.
         // An explicit override (e.g. a roster-derived set for a no-booking preview)
         // takes precedence over booking-derived attendance.
@@ -829,6 +1015,7 @@ class BandPayoutConfig extends Model
                             'role' => $member['role'],
                             'amount' => max($memberAmount, $this->minimum_payout),
                             'payout_type' => 'fixed',
+                            'node_id' => (string) $nodeId,
                             'events_attended' => $member['events_attended'] ?? null,
                             'total_events' => $member['total_events'] ?? null,
                             'weight' => $member['weight'] ?? null,
@@ -847,6 +1034,7 @@ class BandPayoutConfig extends Model
                             'role' => $member['role'],
                             'amount' => max($perMemberAmount, $this->minimum_payout),
                             'payout_type' => 'equal_split',
+                            'node_id' => (string) $nodeId,
                             'events_attended' => $member['events_attended'] ?? null,
                             'total_events' => $member['total_events'] ?? null,
                             'weight' => $member['weight'] ?? null,

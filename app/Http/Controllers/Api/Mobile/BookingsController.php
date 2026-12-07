@@ -830,6 +830,10 @@ class BookingsController extends Controller
                 'description' => $a->description,
                 'notes' => $a->notes,
             ])->values(),
+            'member_adjustments' => $payout->memberAdjustments()->with('creator')->get()
+                ->map(fn ($a) => $this->formatMemberAdjustment($a))->values(),
+            'adjustment_sources' => ($config ?? $this->resolvePayoutConfig($payout, $band))?->adjustmentSources()
+                ?? [],
             'events' => $events,
             'available_configs' => $availableConfigs,
         ]);
@@ -908,6 +912,136 @@ class BookingsController extends Controller
             ->log('payout_adjustment_removed');
 
         return response()->json(['message' => 'Payout adjustment removed']);
+    }
+
+    /**
+     * POST /bands/{band}/bookings/{booking}/payout/member-adjustments
+     *
+     * Moves money to one person on the booking (a tip, double pay for
+     * covering a second part, a correction) and records where it comes from.
+     */
+    public function storeMemberAdjustment(Request $request, Bands $band, Bookings $booking): JsonResponse
+    {
+        abort_unless($booking->band_id === $band->id, 404);
+
+        $validated = $request->validate([
+            'event_member_id' => 'required|integer',
+            'amount' => 'required|numeric|not_in:0|between:-1000000,1000000',
+            'source' => ['required', 'string', \Illuminate\Validation\Rule::in(\App\Models\PayoutMemberAdjustment::SOURCES)],
+            'source_node_id' => 'nullable|string|max:255|required_if:source,'.\App\Models\PayoutMemberAdjustment::SOURCE_PAYOUT_GROUP,
+            'reason' => 'nullable|string|max:255',
+        ]);
+
+        $member = \App\Models\EventMember::whereIn('event_id', $booking->events()->pluck('id'))
+            ->find($validated['event_member_id']);
+        if (!$member) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'event_member_id' => 'That person is not on this booking.',
+            ]);
+        }
+
+        $payout = $this->getOrCreatePayout($booking, $band);
+
+        $nodeId = null;
+        if ($validated['source'] === \App\Models\PayoutMemberAdjustment::SOURCE_PAYOUT_GROUP) {
+            $nodeId = $validated['source_node_id'];
+            $groups = collect($this->resolvePayoutConfig($payout, $band)?->adjustmentSources() ?? [])
+                ->where('source', \App\Models\PayoutMemberAdjustment::SOURCE_PAYOUT_GROUP)
+                ->pluck('node_id');
+            if (!$groups->contains($nodeId)) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'source_node_id' => 'That payout group is not in this booking\'s payout config.',
+                ]);
+            }
+        }
+
+        $adjustment = $payout->memberAdjustments()->create([
+            'event_member_id' => $member->id,
+            'user_id' => $member->user_id,
+            'roster_member_id' => $member->roster_member_id,
+            'recipient_name' => $member->display_name,
+            'amount' => $validated['amount'],
+            'source' => $validated['source'],
+            'source_node_id' => $nodeId,
+            'reason' => $validated['reason'] ?? null,
+            'created_by' => $request->user()->id,
+        ]);
+
+        activity()
+            ->performedOn($booking)
+            ->causedBy($request->user())
+            ->withProperties([
+                'member_adjustment_id' => $adjustment->id,
+                'recipient' => $adjustment->recipient_name,
+                'amount' => $validated['amount'],
+                'source' => $adjustment->source,
+                'reason' => $adjustment->reason,
+            ])
+            ->log('payout_member_adjustment_added');
+
+        return response()->json([
+            'member_adjustment' => $this->formatMemberAdjustment($adjustment->load('creator')),
+        ], 201);
+    }
+
+    /**
+     * DELETE /bands/{band}/bookings/{booking}/payout/member-adjustments/{memberAdjustment}
+     */
+    public function destroyMemberAdjustment(Request $request, Bands $band, Bookings $booking, \App\Models\PayoutMemberAdjustment $memberAdjustment): JsonResponse
+    {
+        abort_unless($booking->band_id === $band->id, 404);
+
+        $payout = $booking->payout;
+        abort_unless($payout && $memberAdjustment->payout_id === $payout->id, 404);
+
+        $memberAdjustment->delete();
+
+        activity()
+            ->performedOn($booking)
+            ->causedBy($request->user())
+            ->withProperties([
+                'recipient' => $memberAdjustment->recipient_name,
+                'amount' => $memberAdjustment->amount,
+                'source' => $memberAdjustment->source,
+                'reason' => $memberAdjustment->reason,
+            ])
+            ->log('payout_member_adjustment_removed');
+
+        return response()->json(['message' => 'Adjustment removed']);
+    }
+
+    private function formatMemberAdjustment(\App\Models\PayoutMemberAdjustment $a): array
+    {
+        return [
+            'id' => $a->id,
+            'event_member_id' => $a->event_member_id,
+            'user_id' => $a->user_id,
+            'recipient_name' => $a->recipient_name,
+            'amount' => (string) $a->amount,
+            'source' => $a->source,
+            'source_node_id' => $a->source_node_id,
+            'reason' => $a->reason,
+            'created_by' => $a->creator?->name,
+            'created_at' => $a->created_at?->toIso8601String(),
+        ];
+    }
+
+    /**
+     * The config this booking's payout is calculated with: the one stored on
+     * the payout, else the band's active config.
+     */
+    private function resolvePayoutConfig(\App\Models\Payout $payout, Bands $band): ?\App\Models\BandPayoutConfig
+    {
+        $config = null;
+        if ($payout->payout_config_id) {
+            $config = \App\Models\BandPayoutConfig::where('id', $payout->payout_config_id)
+                ->where('band_id', $band->id)
+                ->first();
+        }
+
+        return $config ?? \App\Models\BandPayoutConfig::where('band_id', $band->id)
+            ->where('is_active', true)
+            ->first();
     }
 
     public function updatePayoutConfiguration(Request $request, Bands $band, Bookings $booking): JsonResponse
