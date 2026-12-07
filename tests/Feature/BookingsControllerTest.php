@@ -557,6 +557,60 @@ class BookingsControllerTest extends TestCase
         $response->assertHeader('Content-Type', 'application/pdf');
     }
 
+    public function test_contract_download_uses_the_chosen_signers()
+    {
+        $this->withoutVite();
+        Storage::fake('s3');
+        Storage::disk('s3')->put('default.png', 'fake image content');
+
+        $this->band->update([
+            'logo'    => '/images/default.png',
+            'address' => '123 Test St',
+            'city'    => 'Test City',
+            'state'   => 'LA',
+            'zip'     => '70506',
+        ]);
+
+        $first  = Contacts::factory()->create(['band_id' => $this->band->id, 'name' => 'First Contact']);
+        $second = Contacts::factory()->create(['band_id' => $this->band->id, 'name' => 'Second Contact']);
+        $this->booking->contacts()->attach([$first->id, $second->id], ['role' => 'Client']);
+        $this->booking->contract()->create(['author_id' => $this->owner->id]);
+
+        $rendered = [];
+        $mock = \Mockery::mock(PdfGeneratorService::class);
+        $mock->shouldReceive('generateFromHtml')
+            ->andReturnUsing(function (string $html) use (&$rendered) {
+                $rendered[] = $html;
+
+                return '%PDF-1.4 fake pdf content';
+            });
+        $this->app->instance(PdfGeneratorService::class, $mock);
+
+        $response = $this->actingAs($this->owner)->get(route('Download Booking Contract', [
+            'band'       => $this->band,
+            'booking'    => $this->booking,
+            'signer_ids' => [$second->id],
+        ]));
+
+        $response->assertStatus(200);
+        $this->assertCount(1, $rendered);
+        $this->assertStringContainsString('<strong>Second Contact</strong>', $rendered[0]);
+        $this->assertStringNotContainsString('signature:signer2', $rendered[0]);
+    }
+
+    public function test_contract_download_rejects_a_signer_not_on_the_booking()
+    {
+        $outsider = Contacts::factory()->create(['band_id' => $this->band->id]);
+
+        $this->actingAs($this->owner)
+            ->get(route('Download Booking Contract', [
+                'band'       => $this->band,
+                'booking'    => $this->booking,
+                'signer_ids' => [$outsider->id],
+            ]))
+            ->assertSessionHasErrors('signer_ids.0');
+    }
+
     public function test_enabling_portal_access_sets_password_change_required_flag()
     {
         $contact = Contacts::factory()->create([

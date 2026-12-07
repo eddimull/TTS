@@ -191,6 +191,61 @@ describe('ContractEditor', () => {
     }
   });
 
+  it('should ask who signs before downloading when the booking has several contacts', async () => {
+    const originalLocation = window.location;
+    delete window.location;
+    window.location = { href: '' };
+
+    const booking = {
+      ...mockBooking,
+      contacts: [
+        { id: 1, name: 'John Doe', email: 'john@example.com' },
+        { id: 2, name: 'Jane Roe', email: 'jane@example.com' },
+      ],
+    };
+
+    try {
+      const wrapper = mount(ContractEditor, {
+        props: { booking, band: mockBand },
+        global: {
+          stubs: {
+            EditableContractWYSIWYG: {
+              name: 'EditableContractWYSIWYG',
+              template: '<div class="wysiwyg"></div>',
+              emits: ['generate-pdf']
+            },
+            SendContractPopup: true,
+            DownloadContractPopup: {
+              name: 'DownloadContractPopup',
+              template: '<div class="download-popup"></div>',
+              props: ['show', 'contacts'],
+              emits: ['confirm', 'update:show']
+            }
+          }
+        }
+      });
+
+      const wysiwyg = wrapper.findComponent({ name: 'EditableContractWYSIWYG' });
+      await wysiwyg.vm.$emit('generate-pdf');
+
+      const popup = wrapper.findComponent({ name: 'DownloadContractPopup' });
+      expect(popup.props('show')).toBe(true);
+      expect(popup.props('contacts')).toEqual(booking.contacts);
+      expect(window.location.href).toBe('');
+
+      await popup.vm.$emit('confirm', [2, 1]);
+
+      expect(window.location.href).toContain('Download Booking Contract');
+      expect(global.route).toHaveBeenCalledWith('Download Booking Contract', {
+        band: mockBand.id,
+        booking: booking.id,
+        signer_ids: [2, 1],
+      });
+    } finally {
+      window.location = originalLocation;
+    }
+  });
+
   it('should handle update:terms event', async () => {
     const wrapper = mount(ContractEditor, {
       props: {

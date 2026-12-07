@@ -18,6 +18,7 @@ use App\Events\PaymentWasReceived;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Response;
+use App\Http\Requests\DownloadBookingContractRequest;
 use App\Http\Requests\StoreBookingsRequest;
 use App\Http\Requests\UpdateBookingsRequest;
 use App\Http\Requests\UpdateBookingEventRequest;
@@ -435,10 +436,10 @@ class BookingsController extends Controller
         return view('pdf.bookingPayment', ['booking' => $booking]);
     }
 
-    public function downloadContract(Bands $band, Bookings $booking)
+    public function downloadContract(DownloadBookingContractRequest $request, Bands $band, Bookings $booking)
     {
         try {
-            $contractPDF = $booking->getContractPdf();
+            $contractPDF = $booking->getContractPdf($request->signerContacts());
         } catch (\InvalidArgumentException $e) {
             return response()->json([
                 'error' => 'Band address incomplete',
