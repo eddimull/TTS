@@ -73,6 +73,15 @@ class Payout extends Model
         return $this->hasMany(PayoutAdjustment::class);
     }
 
+    /**
+     * Per-person adjustments (tips, double pay, corrections) applied on top
+     * of the payout config. See BandPayoutConfig::applyMemberAdjustments().
+     */
+    public function memberAdjustments(): HasMany
+    {
+        return $this->hasMany(PayoutMemberAdjustment::class);
+    }
+
     protected function broadcastParent(): ?array
     {
         return $this->payable_type === \App\Models\Bookings::class
