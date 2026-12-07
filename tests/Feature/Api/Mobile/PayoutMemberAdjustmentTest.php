@@ -407,4 +407,20 @@ class PayoutMemberAdjustmentTest extends TestCase
         $this->assertSame('Individual adjustments', $out['payment_group_payouts'][1]['group_name']);
         $this->assertEquals(20, $out['payment_group_payouts'][1]['total']);
     }
+
+    public function test_payout_events_name_unregistered_roster_members(): void
+    {
+        $roster = Roster::where('band_id', $this->band->id)->first();
+        $rm = RosterMember::factory()->create(['roster_id' => $roster->id, 'user_id' => null, 'name' => 'Guest Keys']);
+        $em = EventMember::create([
+            'event_id' => $this->event->id, 'band_id' => $this->band->id,
+            'roster_member_id' => $rm->id, 'attendance_status' => 'attended',
+        ]);
+
+        $member = collect($this->api()->getJson($this->url())->assertOk()->json('events.0.members'))
+            ->firstWhere('id', $em->id);
+
+        $this->assertSame('Guest Keys', $member['name']);
+        $this->assertSame($rm->id, $member['roster_member_id']);
+    }
 }

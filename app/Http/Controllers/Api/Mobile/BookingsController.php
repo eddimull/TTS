@@ -807,7 +807,9 @@ class BookingsController extends Controller
             'members' => $e->eventMembers->map(fn ($m) => [
                 'id' => $m->id,
                 'user_id' => $m->user_id,
-                'name' => $m->name ?? optional($m->user)->name ?? '',
+                'roster_member_id' => $m->roster_member_id,
+                // Unregistered roster members keep their name on the roster.
+                'name' => $m->name ?? $m->rosterMember?->display_name ?? optional($m->user)->name ?? '',
                 'attendance_status' => $m->attendance_status,
             ])->values(),
         ])->values();
