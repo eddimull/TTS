@@ -383,6 +383,22 @@ class UserStatsService
                 return 0;
             }
 
+            // Individual adjustments name people, so compute this booking with
+            // its attendance (identified rows, adjustments applied) and sum
+            // this user's rows.
+            if ($payout && $payout->memberAdjustments->isNotEmpty()) {
+                $distribution = $payoutConfig->calculatePayouts($bookingPrice, null, $booking);
+                $identified = collect($distribution['member_payouts'] ?? [])
+                    ->contains(fn ($p) => ($p['payout_type'] ?? null) !== 'adjustment' && !empty($p['user_id']));
+                if ($identified) {
+                    $userTotal = collect($distribution['member_payouts'])
+                        ->filter(fn ($p) => ($p['user_id'] ?? null) == $this->user->id)
+                        ->sum('amount');
+
+                    return $userTotal > 0 ? $userTotal * 100 : 0;
+                }
+            }
+
             // Old payment groups system (before flow diagrams)
             // Pass member counts to avoid N+1 queries
             $memberCounts = [
@@ -390,12 +406,11 @@ class UserStatsService
                 'members' => $band->members_count ?? (isset($band->members_count) ? $band->members_count : $band->members()->count()),
             ];
             $distribution = $payoutConfig->calculatePayouts($bookingPrice, $memberCounts);
-            // This path has no booking-aware attendance, so apply the
-            // booking's individual adjustments explicitly.
-            $distribution = $payoutConfig->applyMemberAdjustments(
-                $distribution,
-                $payout?->memberAdjustments ?? collect()
-            );
+            // Without attendance the rows below are anonymous, so only this
+            // user's own adjustments can be attributed to them.
+            $ownAdjustments = $payout
+                ? (float) $payout->memberAdjustments->where('user_id', $this->user->id)->sum(fn ($a) => (float) $a->amount)
+                : 0.0;
 
             // Check if payouts have user_ids (payment groups) or not (old equal split)
             $hasUserIds = !empty($distribution['member_payouts']) && isset($distribution['member_payouts'][0]['user_id']);
@@ -409,6 +424,7 @@ class UserStatsService
                     }
                 }
 
+                $userTotal += $ownAdjustments;
                 if ($userTotal > 0) {
                     // Return amount in cents (payout amount is in dollars)
                     return $userTotal * 100;
@@ -447,7 +463,7 @@ class UserStatsService
                 $totalForType = array_sum(array_column($typePayouts, 'amount'));
                 $sharePerPerson = $typeCount > 0 ? $totalForType / $typeCount : 0;
 
-                return $sharePerPerson * 100; // Convert to cents
+                return ($sharePerPerson + $ownAdjustments) * 100; // Convert to cents
             }
         } else {
             // No payout config - divide equally among all members

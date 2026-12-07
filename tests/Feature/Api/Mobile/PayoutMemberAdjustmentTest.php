@@ -423,4 +423,70 @@ class PayoutMemberAdjustmentTest extends TestCase
         $this->assertSame('Guest Keys', $member['name']);
         $this->assertSame($rm->id, $member['roster_member_id']);
     }
+
+    public function test_whole_cents_are_conserved_over_a_fractional_base_split(): void
+    {
+        $config = new BandPayoutConfig(['band_id' => $this->band->id]);
+        $third = 100 / 3;
+        $result = [
+            'total_amount' => 100, 'distributable_amount' => 100, 'band_cut' => 0,
+            'total_member_payout' => 100, 'remaining' => 0,
+            'member_payouts' => [
+                ['name' => 'A', 'user_id' => 1, 'amount' => $third],
+                ['name' => 'B', 'user_id' => 2, 'amount' => $third],
+                ['name' => 'C', 'user_id' => 3, 'amount' => $third],
+            ],
+        ];
+        $tip = new PayoutMemberAdjustment([
+            'user_id' => 4, 'recipient_name' => 'D', 'amount' => 0.01, 'source' => 'everyone_else',
+        ]);
+
+        $out = $config->applyMemberAdjustments($result, [$tip]);
+
+        $cents = collect($out['member_payouts'])->sum(fn ($p) => (int) round($p['amount'] * 100));
+        $this->assertSame(10000, $cents);
+        $this->assertEquals(0.01, collect($out['member_payouts'])->firstWhere('name', 'D')['amount']);
+    }
+
+    public function test_recipient_matched_by_account_in_an_all_members_group_does_not_fund_themselves(): void
+    {
+        $config = new BandPayoutConfig(['band_id' => $this->band->id]);
+        $result = [
+            'total_amount' => 300, 'distributable_amount' => 300, 'band_cut' => 0,
+            'total_member_payout' => 300, 'remaining' => 0,
+            'member_payouts' => [
+                ['name' => 'Keys', 'user_id' => 9, 'roster_member_id' => 5, 'amount' => 100.0, 'node_id' => 'roster'],
+                ['name' => 'Keys', 'user_id' => 9, 'roster_member_id' => null, 'amount' => 100.0, 'node_id' => 'all'],
+                ['name' => 'Bass', 'user_id' => 10, 'roster_member_id' => null, 'amount' => 100.0, 'node_id' => 'all'],
+            ],
+        ];
+        $bonus = new PayoutMemberAdjustment([
+            'user_id' => 9, 'roster_member_id' => 5, 'recipient_name' => 'Keys',
+            'amount' => 50, 'source' => 'everyone_else',
+        ]);
+
+        $out = $config->applyMemberAdjustments($result, [$bonus])['member_payouts'];
+
+        $this->assertEquals(150, $out[0]['amount']);
+        $this->assertEquals(100, $out[1]['amount']);
+        $this->assertEquals(50, $out[2]['amount']);
+    }
+
+    public function test_legacy_equal_split_stats_include_the_adjustment(): void
+    {
+        $config = BandPayoutConfig::where('band_id', $this->band->id)->first();
+        $config->update(['flow_diagram' => null, 'member_payout_type' => 'equal_split']);
+        $this->adjust(['amount' => 100, 'source' => 'extra_income'])->assertCreated();
+
+        $singer = User::find($this->singer->user_id);
+        $booking = $this->booking->fresh(['payout.memberAdjustments', 'payout.adjustments']);
+        $band = $this->band->fresh('activePayoutConfig');
+        $booking->payout->calculation_result = null; // force the uncached path
+
+        $service = new \App\Services\UserStatsService($singer);
+        $share = (fn () => $this->calculateUserShareFromBooking($band, $booking, []))->call($service);
+
+        // Five attendees split $2000 equally (400 each), plus the $100 tip.
+        $this->assertEqualsWithDelta(50000, $share, 1);
+    }
 }
