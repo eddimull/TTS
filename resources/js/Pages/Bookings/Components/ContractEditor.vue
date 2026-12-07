@@ -59,10 +59,11 @@ const updateBuyerNameOverride = (value) => {
     unsavedChanges.value = true;
 };
 
-// Resolves once the save request has finished, so a download or send that
-// follows it sees the saved terms.
+// Resolves once the save request has finished, to true only if it saved, so
+// a download or send that follows it never uses the old terms.
 const saveContract = () =>
     new Promise((resolve) => {
+        let saved = false;
         router.post(
             route("Update Booking Contract", {
                 band: props.band.id,
@@ -73,9 +74,11 @@ const saveContract = () =>
                 preserveState: true,
                 preserveScroll: true,
                 onSuccess: () => {
+                    saved = true;
                     unsavedChanges.value = false;
                 },
-                onFinish: () => resolve(),
+                // Also runs after a validation error or a cancelled visit.
+                onFinish: () => resolve(saved),
             }
         );
     });
@@ -91,8 +94,8 @@ const generatePDF = () => {
 };
 
 const downloadPDF = async (signerIds) => {
-    if (unsavedChanges.value) {
-        await saveContract();
+    if (unsavedChanges.value && !(await saveContract())) {
+        return;
     }
     window.location.href = route("Download Booking Contract", {
         band: props.band.id,
@@ -123,7 +126,12 @@ const cancelSendContract = () => {
 };
 
 const confirmSendContract = async (contacts) => {
-    await saveContract();
+    if (!(await saveContract())) {
+        // Close so the popup isn't left "Sending..."; the save's errors show
+        // on the editor.
+        showDialog.value = false;
+        return;
+    }
     router.post(
         route("Send Booking Contract", {
             band: props.band.id,

@@ -238,4 +238,23 @@ class BookingContractDownloadTest extends TestCase
         $this->assertSame('%PDF-1.4 generated', $response->streamedContent());
         $this->assertCount(1, $rendered);
     }
+
+    public function test_sent_contract_serves_the_stored_pdf_even_when_signers_are_given(): void
+    {
+        [$user, $band] = $this->contractReadyBand();
+
+        $booking = $this->draftBooking($band, $user, ['asset_url' => '/sent/contract.pdf']);
+        $booking->update(['status' => 'pending']);
+        $contact = Contacts::factory()->create(['band_id' => $band->id]);
+        $booking->contacts()->attach($contact->id, ['role' => 'Client']);
+
+        $rendered = $this->capturePdfHtml();
+        Storage::disk('s3')->put('sent/contract.pdf', '%PDF-1.4 as sent');
+
+        $response = $this->download($user, $band, $booking, ['signer_ids' => [$contact->id]]);
+
+        $response->assertOk();
+        $this->assertSame('%PDF-1.4 as sent', $response->streamedContent());
+        $this->assertCount(0, $rendered);
+    }
 }

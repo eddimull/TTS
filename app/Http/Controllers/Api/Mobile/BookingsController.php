@@ -535,15 +535,15 @@ class BookingsController extends Controller
         $contract  = $booking->contract;
         $generated = ($booking->contract_option ?? 'default') === 'default';
 
-        // A stored PDF is what was sent (or uploaded). Regenerate instead when
-        // the caller picked signers, or when the booking is back in draft
-        // (e.g. after an amend) and the stored PDF no longer matches the terms.
-        $regenerate = $generated && (
-            $request->hasSigners()
-            || ($booking->status === 'draft' && $contract?->status !== 'completed')
-        );
+        // A stored PDF is what was sent (or signed, or uploaded); always serve
+        // it once the contract has left draft. An editable draft is rendered
+        // fresh instead, with the chosen signers: any PDF stored for it (from
+        // an amend or a failed send) no longer matches the terms.
+        $editableDraft = $generated
+            && $booking->status === 'draft'
+            && $contract?->status !== 'completed';
 
-        if (!$regenerate && $contract && $contract->asset_url) {
+        if (!$editableDraft && $contract && $contract->asset_url) {
             $filePath = $contract->getFilePath();
             if (!Storage::disk('s3')->exists($filePath)) {
                 abort(404, 'Contract file not found');
