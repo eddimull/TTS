@@ -406,11 +406,17 @@ class UserStatsService
                 'members' => $band->members_count ?? (isset($band->members_count) ? $band->members_count : $band->members()->count()),
             ];
             $distribution = $payoutConfig->calculatePayouts($bookingPrice, $memberCounts);
-            // Without attendance the rows below are anonymous, so only this
-            // user's own adjustments can be attributed to them.
-            $ownAdjustments = $payout
-                ? (float) $payout->memberAdjustments->where('user_id', $this->user->id)->sum(fn ($a) => (float) $a->amount)
-                : 0.0;
+            // Apply adjustments to the anonymous rows too: funding comes out of
+            // the pool (so it still adds up) and the recipient gets an
+            // identified row of their own.
+            $distribution = $payoutConfig->applyMemberAdjustments(
+                $distribution,
+                $payout?->memberAdjustments ?? collect()
+            );
+            $ownAdjustments = collect($distribution['member_payouts'] ?? [])
+                ->filter(fn ($p) => ($p['payout_type'] ?? null) === 'adjustment'
+                    && ($p['user_id'] ?? null) == $this->user->id)
+                ->sum('amount');
 
             // Check if payouts have user_ids (payment groups) or not (old equal split)
             $hasUserIds = !empty($distribution['member_payouts']) && isset($distribution['member_payouts'][0]['user_id']);
@@ -424,7 +430,6 @@ class UserStatsService
                     }
                 }
 
-                $userTotal += $ownAdjustments;
                 if ($userTotal > 0) {
                     // Return amount in cents (payout amount is in dollars)
                     return $userTotal * 100;
@@ -439,7 +444,7 @@ class UserStatsService
                 $isMember = $userBandStatus['is_member'] ?? false;
 
                 if (!$isOwner && !$isMember) {
-                    return 0;
+                    return $ownAdjustments > 0 ? $ownAdjustments * 100 : 0;
                 }
 
                 // Find payouts for this user's type
@@ -449,7 +454,7 @@ class UserStatsService
                 });
 
                 if (empty($typePayouts)) {
-                    return 0;
+                    return $ownAdjustments > 0 ? $ownAdjustments * 100 : 0;
                 }
 
                 // Use cached counts to avoid N+1 queries (with fallback for tests)

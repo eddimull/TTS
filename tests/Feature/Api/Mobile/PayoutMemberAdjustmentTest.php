@@ -489,4 +489,76 @@ class PayoutMemberAdjustmentTest extends TestCase
         // Five attendees split $2000 equally (400 each), plus the $100 tip.
         $this->assertEqualsWithDelta(50000, $share, 1);
     }
+
+    /** A legacy equal-split band with two owners and a booking nobody is rostered on. */
+    private function anonymousLegacyBooking(): array
+    {
+        $band = Bands::factory()->create();
+        $owners = User::factory()->count(2)->create();
+        foreach ($owners as $o) {
+            BandOwners::create(['band_id' => $band->id, 'user_id' => $o->id]);
+        }
+        BandPayoutConfig::create([
+            'band_id' => $band->id, 'name' => 'Legacy', 'is_active' => true,
+            'band_cut_type' => 'none', 'band_cut_value' => 0,
+            'member_payout_type' => 'equal_split',
+            'include_owners' => true, 'include_members' => true, 'minimum_payout' => 0,
+        ]);
+        $booking = Bookings::factory()->create(['band_id' => $band->id, 'price' => 100]);
+        Events::factory()->create([
+            'eventable_id' => $booking->id, 'eventable_type' => Bookings::class, 'value' => 100,
+        ]);
+
+        return [$band, $owners, $booking];
+    }
+
+    private function statsShare(User $user, Bands $band, Bookings $booking, array $status): float
+    {
+        $booking = $booking->fresh(['payout.memberAdjustments', 'payout.adjustments']);
+        $booking->payout->calculation_result = null; // the uncached path
+        $band = $band->fresh('activePayoutConfig');
+        $band->owners_count = 2;
+        $band->members_count = 0;
+
+        return (fn () => $this->calculateUserShareFromBooking($band, $booking, $status))
+            ->call(new \App\Services\UserStatsService($user));
+    }
+
+    private function directAdjustment(Bookings $booking, User $to, float $amount, string $source): void
+    {
+        $payout = $booking->fresh()->payout ?? $booking->payout()->create([
+            'band_id' => $booking->band_id, 'base_amount' => 100, 'adjusted_amount' => 100,
+        ]);
+        PayoutMemberAdjustment::create([
+            'payout_id' => $payout->id,
+            'user_id' => $to->id, 'recipient_name' => $to->name,
+            'amount' => $amount, 'source' => $source, 'created_by' => $to->id,
+        ]);
+    }
+
+    public function test_anonymous_legacy_stats_take_funding_from_the_pool(): void
+    {
+        [$band, $owners, $booking] = $this->anonymousLegacyBooking();
+        $this->directAdjustment($booking, $owners[0], 10, 'everyone_else');
+
+        $owner = ['is_owner' => true, 'is_member' => false];
+        $first = $this->statsShare($owners[0], $band, $booking, $owner);
+        $second = $this->statsShare($owners[1], $band, $booking, $owner);
+
+        // $100 pool: the $10 comes out of both anonymous shares, so the two
+        // still add up to $100 (55 + 45) rather than 60 + 50.
+        $this->assertEqualsWithDelta(5500, $first, 1);
+        $this->assertEqualsWithDelta(4500, $second, 1);
+    }
+
+    public function test_anonymous_legacy_stats_keep_adjustment_only_income(): void
+    {
+        [$band, , $booking] = $this->anonymousLegacyBooking();
+        $guest = User::factory()->create();
+        $this->directAdjustment($booking, $guest, 20, 'extra_income');
+
+        $share = $this->statsShare($guest, $band, $booking, ['is_owner' => false, 'is_member' => false]);
+
+        $this->assertEqualsWithDelta(2000, $share, 1);
+    }
 }
