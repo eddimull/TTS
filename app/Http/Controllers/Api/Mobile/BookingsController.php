@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\Mobile;
 
 use App\Exceptions\PandaDocVoidException;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\DownloadBookingContractRequest;
 use App\Http\Requests\Mobile\BookingIndexRequest;
 use App\Http\Requests\Mobile\SendBookingContractRequest;
 use App\Http\Requests\Mobile\StoreBookingContactRequest;
@@ -529,11 +530,20 @@ class BookingsController extends Controller
         );
     }
 
-    public function downloadContract(Bands $band, Bookings $booking)
+    public function downloadContract(DownloadBookingContractRequest $request, Bands $band, Bookings $booking)
     {
-        $contract = $booking->contract;
+        $contract  = $booking->contract;
+        $generated = ($booking->contract_option ?? 'default') === 'default';
 
-        if ($contract && $contract->asset_url) {
+        // A stored PDF is what was sent (or signed, or uploaded); always serve
+        // it once the contract has left draft. An editable draft is rendered
+        // fresh instead, with the chosen signers: any PDF stored for it (from
+        // an amend or a failed send) no longer matches the terms.
+        $editableDraft = $generated
+            && $booking->status === 'draft'
+            && $contract?->status !== 'completed';
+
+        if (!$editableDraft && $contract && $contract->asset_url) {
             $filePath = $contract->getFilePath();
             if (!Storage::disk('s3')->exists($filePath)) {
                 abort(404, 'Contract file not found');
@@ -551,12 +561,12 @@ class BookingsController extends Controller
             );
         }
 
-        if (($booking->contract_option ?? 'default') !== 'default') {
+        if (!$generated) {
             abort(404, 'Contract not found');
         }
 
         try {
-            $pdf = $booking->getContractPdf();
+            $pdf = $booking->getContractPdf($request->signerContacts());
         } catch (\InvalidArgumentException $e) {
             return response()->json([
                 'error'   => 'Band address incomplete',

@@ -252,7 +252,7 @@
           Signature: ___________________________
         </div>
         <p class="text-xs text-gray-400 mt-2">
-          The sent contract has one signature block like this for each signer you choose when sending.
+          The contract has one signature block like this for each signer you choose when sending or downloading it.
         </p>
       </div>
     </div>
