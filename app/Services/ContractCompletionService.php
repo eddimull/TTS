@@ -82,6 +82,10 @@ class ContractCompletionService
                 'status'    => ContractAmendment::STATUS_COMPLETED,
             ]);
         });
+
+        // A note-only amendment changes no booking field, so nothing else
+        // would tell open pages and apps that its status moved to signed.
+        $booking->broadcastRefresh();
     }
 
     /**

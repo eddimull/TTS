@@ -436,4 +436,21 @@ class SignedContractAmendmentTest extends TestCase
                 ->where('amendmentEvents.0.id', $event->id)
                 ->where('amendmentEvents.0.end_time', '23:00'));
     }
+
+    public function test_signing_a_note_only_amendment_still_signals_clients_to_refresh(): void
+    {
+        [$user, $band, $booking, $event] = $this->signedBooking();
+        $amendment = $this->sentAmendment($booking, $event);
+        $amendment->update(['changeset' => ['price' => null, 'events' => []], 'note' => 'Extra terms.']);
+        $this->fakeSignedPandaDoc();
+        \Illuminate\Support\Facades\Event::fake([\App\Events\BandDataChanged::class]);
+
+        app(ContractCompletionService::class)->markAmendmentCompleted($amendment->fresh());
+
+        $this->assertSame('completed', $amendment->fresh()->status);
+        \Illuminate\Support\Facades\Event::assertDispatched(
+            \App\Events\BandDataChanged::class,
+            fn ($e) => $e->model === 'bookings' && $e->id === $booking->id && $e->bandId === $band->id,
+        );
+    }
 }

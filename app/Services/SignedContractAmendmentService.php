@@ -101,6 +101,9 @@ class SignedContractAmendmentService
             throw $e;
         }
 
+        // Other open pages and apps refetch the booking and its amendments.
+        $booking->broadcastRefresh();
+
         return $amendment->fresh();
     }
 
@@ -119,6 +122,7 @@ class SignedContractAmendmentService
 
         $amendment->voidPandaDocDocument();
         $amendment->update(['status' => ContractAmendment::STATUS_CANCELLED]);
+        $amendment->booking?->broadcastRefresh();
     }
 
     /**
