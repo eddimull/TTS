@@ -10,6 +10,20 @@ vi.mock('@inertiajs/vue3', () => ({
 
 vi.mock('@/composables/useBandRealtime', () => ({ useBandRealtime: vi.fn() }));
 
+// VTU's `global.stubs` relies on a dev-only Vue hook that the production build
+// used by `npm run test:pipeline` compiles out, so stub the dialog with vi.mock
+// (as sendcontractpopup.test.js does). It renders the body and footer slots.
+vi.mock('primevue/dialog', async () => {
+    const { h } = await import('vue');
+    return {
+        default: {
+            render() {
+                return h('div', [this.$slots.default?.(), this.$slots.footer?.()]);
+            },
+        },
+    };
+});
+
 import Contract from '@/Pages/Bookings/Contract.vue';
 import AmendSignedContractDialog from '@/Pages/Bookings/Components/AmendSignedContractDialog.vue';
 import { router } from '@inertiajs/vue3';
@@ -37,7 +51,6 @@ const mountPage = (booking, amendments = []) =>
 const mountDialog = () =>
     mount(AmendSignedContractDialog, {
         props: { show: true, booking: signedBooking, events, contacts: signedBooking.contacts },
-        global: { stubs: { Dialog: { template: '<div><slot /><slot name="footer" /></div>' } } },
     });
 
 describe('Contract.vue amendments panel', () => {
