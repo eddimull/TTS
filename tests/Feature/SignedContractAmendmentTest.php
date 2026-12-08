@@ -73,12 +73,12 @@ class SignedContractAmendmentTest extends TestCase
             ->post(route('Store Contract Amendment', ['band' => $band, 'booking' => $booking]), $payload);
     }
 
-    private function sentAmendment(Bookings $booking, Events $event, string $envelope = 'amend-envelope'): ContractAmendment
+    private function sentAmendment(Bookings $booking, Events $event, string $envelope = 'amend-envelope', int $number = 1): ContractAmendment
     {
         return ContractAmendment::create([
             'booking_id'  => $booking->id,
             'contract_id' => $booking->contract->id,
-            'number'      => 1,
+            'number'      => $number,
             'status'      => ContractAmendment::STATUS_SENT,
             'envelope_id' => $envelope,
             'asset_url'   => '/band/amendment_1.pdf',
@@ -645,5 +645,61 @@ class SignedContractAmendmentTest extends TestCase
         $this->assertSame('0.00', $event->fresh()->value);
         $this->assertSame('3000.00', $other->fresh()->value);
         $this->assertSame('3000.00', $booking->fresh()->price);
+    }
+
+    public function test_portal_dashboard_shows_sent_and_signed_amendments_only(): void
+    {
+        [, , $booking, $event, $contact] = $this->signedBooking();
+        $signed = $this->sentAmendment($booking, $event, 'signed-envelope');
+        $signed->update(['status' => ContractAmendment::STATUS_COMPLETED, 'note' => 'Extra 30 minutes.']);
+        $this->sentAmendment($booking, $event, 'sent-envelope', 2);
+        foreach ([ContractAmendment::STATUS_DRAFT, ContractAmendment::STATUS_CANCELLED] as $i => $status) {
+            $this->sentAmendment($booking, $event, "hidden-{$i}", 3 + $i)->update(['status' => $status]);
+        }
+
+        $this->actingAs($contact, 'contact')
+            ->get(route('portal.dashboard'))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->component('Contact/Dashboard')
+                ->has('bookings.0.amendments', 2)
+                ->where('bookings.0.amendments.0.title', 'Amendment No. 1')
+                ->where('bookings.0.amendments.0.is_signed', true)
+                ->where('bookings.0.amendments.0.note', 'Extra 30 minutes.')
+                ->where('bookings.0.amendments.0.summary', [
+                    'Sat 6/12/2027 – Reception: end 11:00 PM → 11:30 PM',
+                    'Price: $5,000.00 → $5,500.00',
+                ])
+                ->where('bookings.0.amendments.0.download_url', route('portal.booking.contract.amendment', [
+                    'booking' => $booking->id, 'contractAmendment' => $signed->id,
+                ]))
+                ->where('bookings.0.amendments.1.title', 'Amendment No. 2')
+                ->where('bookings.0.amendments.1.is_signed', false)
+            );
+    }
+
+    public function test_portal_contact_can_download_only_their_visible_amendments(): void
+    {
+        [, $band, $booking, $event, $contact] = $this->signedBooking();
+        $amendment = $this->sentAmendment($booking, $event);
+        Storage::disk('s3')->put($amendment->getFilePath(), '%PDF-amendment');
+        $download = fn ($who, $amendmentId, $bookingId = null) => $this->actingAs($who, 'contact')
+            ->get(route('portal.booking.contract.amendment', [
+                'booking' => $bookingId ?? $booking->id, 'contractAmendment' => $amendmentId,
+            ]));
+
+        $response = $download($contact, $amendment->id)->assertOk();
+        $this->assertSame('%PDF-amendment', $response->streamedContent());
+        $this->assertStringContainsString('attachment', $response->headers->get('Content-Disposition'));
+
+        $stranger = Contacts::factory()->create(['band_id' => $band->id]);
+        $download($stranger, $amendment->id)->assertForbidden();
+
+        $otherBooking = Bookings::factory()->create(['band_id' => $band->id]);
+        $otherBooking->contacts()->attach($contact->id, ['role' => 'Client', 'is_primary' => false]);
+        $download($contact, $amendment->id, $otherBooking->id)->assertNotFound();
+
+        $amendment->update(['status' => ContractAmendment::STATUS_CANCELLED]);
+        $download($contact, $amendment->id)->assertNotFound();
     }
 }

@@ -53,6 +53,7 @@ Route::middleware('auth:contact')->group(function () {
 
     // Contract download
     Route::get('/booking/{booking}/contract', [ContactPortalController::class, 'downloadContract'])->name('portal.booking.contract');
+    Route::get('/booking/{booking}/contract/amendments/{contractAmendment}', [ContactPortalController::class, 'downloadAmendment'])->name('portal.booking.contract.amendment');
 
     // Media gallery
     Route::get('/media', [ContactPortalController::class, 'media'])->name('portal.media');
