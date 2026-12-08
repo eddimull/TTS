@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Models\Traits\Signable;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Support\Facades\Storage;
 use Spatie\Activitylog\Traits\LogsActivity;
@@ -47,6 +48,11 @@ class Contracts extends Model
     public function contractable(): MorphTo
     {
         return $this->morphTo();
+    }
+
+    public function amendments(): HasMany
+    {
+        return $this->hasMany(ContractAmendment::class, 'contract_id')->orderBy('number');
     }
 
     /**
@@ -103,26 +109,6 @@ class Contracts extends Model
     public function getFilePath(): string
     {
         return ltrim($this->asset_url, '/');
-    }
-
-    /**
-     * Prefilled fields for PandaDoc, one `name` field per signer role.
-     *
-     * @param  array<int, array{first_name?: string, last_name?: string, role: string}>  $signerRecipients
-     */
-    public function getSignatureFields(array $signerRecipients): array
-    {
-        $fields = [];
-
-        foreach ($signerRecipients as $recipient)
-        {
-            $fields[$recipient['role'] . '_name'] = [
-                'value' => trim(($recipient['first_name'] ?? '') . ' ' . ($recipient['last_name'] ?? '')),
-                'role' => $recipient['role'],
-            ];
-        }
-
-        return $fields;
     }
 
     public function getContractRecipients(): array

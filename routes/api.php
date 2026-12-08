@@ -70,6 +70,7 @@ Route::prefix('mobile')->group(function () {
 
     // Public: signed-URL contract view (auth is the signature itself)
     Route::get('/bands/{band}/bookings/{booking}/contract/view-signed', [App\Http\Controllers\Api\Mobile\BookingsController::class, 'viewContractSigned'])->name('mobile.bookings.contract.view.signed');
+    Route::get('/bands/{band}/bookings/{booking}/contract/amendments/{contractAmendment}/view-signed', [App\Http\Controllers\Api\Mobile\ContractAmendmentsController::class, 'viewSigned'])->name('mobile.bookings.contract.amendments.view.signed');
 
     // Account-deletion confirmation lives at a neutral, shared path defined in
     // routes/account.php (account.confirm-deletion / account.perform-deletion).
@@ -285,6 +286,8 @@ Route::prefix('mobile')->group(function () {
             Route::get('/bands/{band}/bookings/{booking}/contract/view', [App\Http\Controllers\Api\Mobile\BookingsController::class, 'viewContract'])->name('mobile.bookings.contract.view');
             Route::get('/bands/{band}/bookings/{booking}/contract/view-url', [App\Http\Controllers\Api\Mobile\BookingsController::class, 'viewContractUrl'])->name('mobile.bookings.contract.view.url');
             Route::get('/bands/{band}/bookings/{booking}/contract/download', [App\Http\Controllers\Api\Mobile\BookingsController::class, 'downloadContract'])->name('mobile.bookings.contract.download');
+            Route::get('/bands/{band}/bookings/{booking}/contract/amendments', [App\Http\Controllers\Api\Mobile\ContractAmendmentsController::class, 'index'])->name('mobile.bookings.contract.amendments.index');
+            Route::get('/bands/{band}/bookings/{booking}/contract/amendments/{contractAmendment}/view-url', [App\Http\Controllers\Api\Mobile\ContractAmendmentsController::class, 'viewUrl'])->name('mobile.bookings.contract.amendments.view.url');
             Route::get('/bands/{band}/bookings/{booking}/history', [App\Http\Controllers\Api\Mobile\BookingsController::class, 'showHistory'])->name('mobile.bookings.history');
             Route::get('/bands/{band}/bookings/{booking}/payout', [App\Http\Controllers\Api\Mobile\BookingsController::class, 'payout'])->name('mobile.bookings.payout.show');
             Route::get('/bands/{band}/bookings/{booking}/conversation', [App\Http\Controllers\Api\Mobile\ConversationsController::class, 'forBooking'])->name('mobile.bookings.conversation');
@@ -326,6 +329,8 @@ Route::prefix('mobile')->group(function () {
             Route::post('/bands/{band}/bookings/{booking}/contract/send', [App\Http\Controllers\Api\Mobile\BookingsController::class, 'sendContract'])->name('mobile.bookings.contract.send');
             Route::post('/bands/{band}/bookings/{booking}/contract/amend', [App\Http\Controllers\Api\Mobile\BookingsController::class, 'amendContract'])->name('mobile.bookings.contract.amend');
             Route::post('/bands/{band}/bookings/{booking}/contract/terms', [App\Http\Controllers\Api\Mobile\BookingsController::class, 'saveContractTerms'])->name('mobile.bookings.contract.terms');
+            Route::post('/bands/{band}/bookings/{booking}/contract/amendments', [App\Http\Controllers\Api\Mobile\ContractAmendmentsController::class, 'store'])->name('mobile.bookings.contract.amendments.store');
+            Route::post('/bands/{band}/bookings/{booking}/contract/amendments/{contractAmendment}/cancel', [App\Http\Controllers\Api\Mobile\ContractAmendmentsController::class, 'cancel'])->name('mobile.bookings.contract.amendments.cancel');
 
         });
 
