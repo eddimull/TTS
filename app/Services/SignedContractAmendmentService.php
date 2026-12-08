@@ -27,6 +27,9 @@ use InvalidArgumentException;
  */
 class SignedContractAmendmentService
 {
+    /** A draft older than this was abandoned by a request that died mid-send. */
+    public const STALE_DRAFT_MINUTES = 10;
+
     /**
      * Draw up an amendment, render its PDF and send it for signature.
      *
@@ -38,7 +41,7 @@ class SignedContractAmendmentService
      */
     public function send(Bookings $booking, array $data, Collection $signers, ?Collection $ccRecipients, ?User $author): ContractAmendment
     {
-        $this->assertAmendable($booking);
+        $this->assertContractSigned($booking);
 
         if ($signers->isEmpty())
         {
@@ -55,10 +58,26 @@ class SignedContractAmendmentService
 
         $amendment = DB::transaction(function () use ($booking, $changeset, $note, $author)
         {
-            $number = (int) ContractAmendment::where('booking_id', $booking->id)->lockForUpdate()->max('number') + 1;
+            // Lock the booking so two requests can't both pass the
+            // one-open-amendment check and send successive amendments.
+            $locked = Bookings::whereKey($booking->id)->lockForUpdate()->firstOrFail();
+
+            if ($this->hasOpenAmendment($locked))
+            {
+                throw new InvalidArgumentException('An amendment is already out for signature. Cancel it before sending another.');
+            }
+
+            // The deposit the amendment promises stays fixed at what it was
+            // when it was drawn up, even if the booking is edited meanwhile.
+            if ($changeset['price'] !== null)
+            {
+                $changeset['deposit'] = number_format((float) $locked->expected_deposit_amount, 2, '.', '');
+            }
+
+            $number = (int) ContractAmendment::where('booking_id', $locked->id)->max('number') + 1;
 
             return ContractAmendment::create([
-                'booking_id'  => $booking->id,
+                'booking_id'  => $locked->id,
                 'contract_id' => $booking->contract->id,
                 'number'      => $number,
                 'status'      => ContractAmendment::STATUS_DRAFT,
@@ -75,28 +94,7 @@ class SignedContractAmendmentService
         }
         catch (\Throwable $e)
         {
-            // Nobody has been asked to sign anything: drop the draft so the
-            // band can fix the problem and try again under the same number.
-            if ($amendment->envelope_id)
-            {
-                try
-                {
-                    $amendment->voidPandaDocDocument();
-                }
-                catch (\Throwable $voidError)
-                {
-                    Log::warning('Could not void PandaDoc draft of an unsent contract amendment', [
-                        'amendment_id' => $amendment->id,
-                        'envelope_id'  => $amendment->envelope_id,
-                        'error'        => $voidError->getMessage(),
-                    ]);
-                }
-            }
-            if ($amendment->asset_url)
-            {
-                Storage::disk('s3')->delete($amendment->getFilePath());
-            }
-            $amendment->delete();
+            $this->abandonUnsent($amendment);
 
             throw $e;
         }
@@ -108,9 +106,50 @@ class SignedContractAmendmentService
     }
 
     /**
+     * Clean up after a failed send. Without a PandaDoc document nobody can
+     * have been asked to sign, so the draft is dropped and the band can
+     * retry under the same number. Once PandaDoc has a document the send may
+     * have reached the client even though we saw an error, so the amendment
+     * is kept: cancelled when PandaDoc confirms the void, otherwise left out
+     * for signature so a signature still completes it and the band can
+     * cancel it later.
+     */
+    private function abandonUnsent(ContractAmendment $amendment): void
+    {
+        if (!$amendment->envelope_id)
+        {
+            if ($amendment->asset_url)
+            {
+                Storage::disk('s3')->delete($amendment->getFilePath());
+            }
+            $amendment->delete();
+
+            return;
+        }
+
+        try
+        {
+            $amendment->voidPandaDocDocument();
+            $amendment->update(['status' => ContractAmendment::STATUS_CANCELLED]);
+        }
+        catch (\Throwable $voidError)
+        {
+            $amendment->update(['status' => ContractAmendment::STATUS_SENT]);
+
+            Log::warning('Contract amendment send failed and PandaDoc could not void it; left out for signature', [
+                'amendment_id' => $amendment->id,
+                'envelope_id'  => $amendment->envelope_id,
+                'error'        => $voidError->getMessage(),
+            ]);
+        }
+
+        $amendment->booking?->broadcastRefresh();
+    }
+
+    /**
      * Withdraw an amendment that hasn't been signed yet.
      *
-     * @throws InvalidArgumentException when it is already signed or cancelled
+     * @throws InvalidArgumentException when it is signed, cancelled or still being prepared
      * @throws \App\Exceptions\PandaDocVoidException when PandaDoc refuses the void
      */
     public function cancel(ContractAmendment $amendment): void
@@ -118,6 +157,15 @@ class SignedContractAmendmentService
         if (!$amendment->isOpen())
         {
             throw new InvalidArgumentException('Only an amendment that hasn\'t been signed can be cancelled.');
+        }
+
+        // A draft is still being rendered and sent by another request, which
+        // would go on to send it after we "cancelled" it. Only a draft that
+        // has been stuck for a while (its request died) can be cancelled.
+        if ($amendment->status === ContractAmendment::STATUS_DRAFT
+            && $amendment->created_at?->gt(now()->subMinutes(self::STALE_DRAFT_MINUTES)))
+        {
+            throw new InvalidArgumentException('This amendment is still being prepared. Try again in a moment.');
         }
 
         $amendment->voidPandaDocDocument();
@@ -171,10 +219,16 @@ class SignedContractAmendmentService
             $oldPrice = (float) $booking->price;
             $newPrice = (float) $amendment->changeset['price']['to'];
 
-            // The signed contract fixed the deposit as a dollar amount. A
+            // The amendment promised the deposit as a dollar amount. A
             // percentage deposit would silently grow with the new price, so
-            // pin it to what was agreed.
-            if ($booking->deposit_type === 'percent')
+            // pin it to the amount in the signed amendment.
+            $agreedDeposit = $amendment->changeset['deposit'] ?? null;
+            if ($agreedDeposit !== null)
+            {
+                $booking->deposit_type = 'amount';
+                $booking->deposit_value = (float) $agreedDeposit;
+            }
+            elseif ($booking->deposit_type === 'percent')
             {
                 $booking->deposit_value = (float) $booking->expected_deposit_amount;
                 $booking->deposit_type = 'amount';
@@ -184,10 +238,18 @@ class SignedContractAmendmentService
             $booking->save();
 
             $this->distributePriceChange($events, $newPrice - $oldPrice, $changedEventIds);
+
+            // Member payouts are computed from the payout's base amount, which
+            // follows the event values (as BookingsController does on a price edit).
+            if ($booking->payout)
+            {
+                $booking->payout->update(['base_amount' => $booking->fresh()->total_event_value]);
+                $booking->payout->recalculateAdjustedAmount();
+            }
         }
     }
 
-    private function assertAmendable(Bookings $booking): void
+    private function assertContractSigned(Bookings $booking): void
     {
         $contract = $booking->contract;
 
@@ -200,15 +262,13 @@ class SignedContractAmendmentService
         {
             throw new InvalidArgumentException('A cancelled booking can\'t be amended.');
         }
+    }
 
-        $open = $booking->contractAmendments()
+    private function hasOpenAmendment(Bookings $booking): bool
+    {
+        return $booking->contractAmendments()
             ->whereIn('status', [ContractAmendment::STATUS_DRAFT, ContractAmendment::STATUS_SENT])
             ->exists();
-
-        if ($open)
-        {
-            throw new InvalidArgumentException('An amendment is already out for signature. Cancel it before sending another.');
-        }
     }
 
     /**
@@ -271,30 +331,100 @@ class SignedContractAmendmentService
     /**
      * Spread a price change over event values without disturbing a custom
      * split: the difference goes to the events whose times changed (or to
-     * every event when only the price did).
+     * every event when only the price did). No event drops below $0; any
+     * part of a reduction those events can't absorb comes off the booking's
+     * other events, so the values still add up to the signed price.
      *
      * @param  Collection<int, Events>  $events
      * @param  array<int, int>  $changedEventIds
      */
     private function distributePriceChange(Collection $events, float $delta, array $changedEventIds): void
     {
-        if ($events->isEmpty() || abs($delta) < 0.005)
+        $deltaCents = (int) round($delta * 100);
+
+        if ($events->isEmpty() || $deltaCents === 0)
         {
             return;
         }
 
-        $targets = $changedEventIds
-            ? $events->only($changedEventIds)
-            : $events;
+        // Plain id lists: Eloquent's only()/except() re-index the collection.
+        $allIds = $events->keys()->all();
+        $targetIds = $changedEventIds ? array_values(array_intersect($allIds, $changedEventIds)) : $allIds;
+        $otherIds = array_values(array_diff($allIds, $targetIds));
 
-        $share = round($delta / $targets->count(), 2);
-        $remainder = round($delta - $share * $targets->count(), 2);
+        /** @var array<int, int> $cents event id => value in cents */
+        $cents = $events->mapWithKeys(fn (Events $e) => [$e->id => (int) round((float) $e->value * 100)])->all();
 
-        foreach ($targets->values() as $index => $event)
+        $remaining = $this->spread($cents, $targetIds, $deltaCents);
+        if ($remaining !== 0)
         {
-            $amount = $share + ($index === 0 ? $remainder : 0);
-            $event->update(['value' => max(0, (float) $event->value + $amount)]);
+            $remaining = $this->spread($cents, $otherIds, $remaining);
         }
+
+        if ($remaining !== 0)
+        {
+            Log::warning('Event values could not absorb the whole amended price change', [
+                'booking_id'    => $events->first()->eventable_id,
+                'unabsorbed'    => $remaining / 100,
+            ]);
+        }
+
+        foreach ($events as $id => $event)
+        {
+            if ((int) round((float) $event->value * 100) !== $cents[$id])
+            {
+                $event->update(['value' => $cents[$id] / 100]);
+            }
+        }
+    }
+
+    /**
+     * Add $deltaCents across $ids as evenly as possible, never taking an
+     * event below zero. Returns what couldn't be placed.
+     *
+     * @param  array<int, int>  $cents
+     * @param  array<int, int>  $ids
+     */
+    private function spread(array &$cents, array $ids, int $deltaCents): int
+    {
+        if ($deltaCents > 0)
+        {
+            if (!$ids)
+            {
+                return $deltaCents;
+            }
+            $share = intdiv($deltaCents, count($ids));
+            $extra = $deltaCents - $share * count($ids);
+            foreach (array_values($ids) as $i => $id)
+            {
+                $cents[$id] += $share + ($i < $extra ? 1 : 0);
+            }
+
+            return 0;
+        }
+
+        $toTake = -$deltaCents;
+        while ($toTake > 0)
+        {
+            $open = array_values(array_filter($ids, fn ($id) => $cents[$id] > 0));
+            if (!$open)
+            {
+                break;
+            }
+            $share = max(1, intdiv($toTake, count($open)));
+            foreach ($open as $id)
+            {
+                $take = min($share, $cents[$id], $toTake);
+                $cents[$id] -= $take;
+                $toTake -= $take;
+                if ($toTake === 0)
+                {
+                    break;
+                }
+            }
+        }
+
+        return -$toTake;
     }
 
     /**

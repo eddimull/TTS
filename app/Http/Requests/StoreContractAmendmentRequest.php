@@ -8,8 +8,8 @@ use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Collection;
 
 /**
- * Amend a signed booking contract (web and mobile). Access to the booking is
- * checked by route middleware (`booking.access` / `mobile.band`).
+ * Amend a signed booking contract (web and mobile). Route middleware checks
+ * band membership; sending an amendment also needs booking write access.
  */
 class StoreContractAmendmentRequest extends FormRequest
 {
@@ -17,7 +17,10 @@ class StoreContractAmendmentRequest extends FormRequest
 
     public function authorize(): bool
     {
-        return true;
+        $booking = $this->routeBooking();
+
+        return $booking !== null
+            && (bool) $this->user()?->canWrite('bookings', $booking->band_id);
     }
 
     public function rules(): array

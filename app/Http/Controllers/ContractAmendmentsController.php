@@ -50,6 +50,8 @@ class ContractAmendmentsController extends Controller
     public function cancel(Bands $band, Bookings $booking, ContractAmendment $contractAmendment, SignedContractAmendmentService $service)
     {
         abort_unless($contractAmendment->booking_id === $booking->id, 404);
+        // `booking.access` only checks band membership.
+        abort_unless(request()->user()->canWrite('bookings', $booking->band_id), 403);
 
         try
         {
@@ -73,6 +75,7 @@ class ContractAmendmentsController extends Controller
     public function view(Bands $band, Bookings $booking, ContractAmendment $contractAmendment)
     {
         abort_unless($contractAmendment->booking_id === $booking->id, 404);
+        abort_unless(request()->user()->canRead('bookings', $booking->band_id), 403);
 
         return self::streamPdf($contractAmendment);
     }

@@ -453,4 +453,197 @@ class SignedContractAmendmentTest extends TestCase
             fn ($e) => $e->model === 'bookings' && $e->id === $booking->id && $e->bandId === $band->id,
         );
     }
+
+    private function memberWith(Bands $band, array $permissions): User
+    {
+        $member = User::factory()->create();
+        $band->members()->create(['user_id' => $member->id]);
+        setPermissionsTeamId($band->id);
+        foreach ($permissions as $permission) {
+            \Spatie\Permission\Models\Permission::findOrCreate($permission);
+        }
+        $member->givePermissionTo($permissions);
+        setPermissionsTeamId(0);
+
+        return $member;
+    }
+
+    public function test_read_only_member_can_view_but_not_send_or_cancel(): void
+    {
+        [$user, $band, $booking, $event, $contact] = $this->signedBooking();
+        $amendment = $this->sentAmendment($booking, $event);
+        Storage::disk('s3')->put($amendment->getFilePath(), '%PDF');
+        $reader = $this->memberWith($band, ['read:bookings']);
+
+        $this->actingAs($reader)
+            ->post(route('Store Contract Amendment', ['band' => $band, 'booking' => $booking]), [
+                'price' => 6000, 'signer_ids' => [$contact->id],
+            ])->assertForbidden();
+
+        $this->actingAs($reader)
+            ->post(route('Cancel Contract Amendment', ['band' => $band, 'booking' => $booking, 'contractAmendment' => $amendment]))
+            ->assertForbidden();
+        $this->assertSame('sent', $amendment->fresh()->status);
+
+        $this->actingAs($reader)
+            ->get(route('View Contract Amendment', ['band' => $band, 'booking' => $booking, 'contractAmendment' => $amendment]))
+            ->assertOk();
+    }
+
+    public function test_member_without_booking_access_cannot_view_the_pdf(): void
+    {
+        [$user, $band, $booking, $event] = $this->signedBooking();
+        $amendment = $this->sentAmendment($booking, $event);
+        Storage::disk('s3')->put($amendment->getFilePath(), '%PDF');
+        $other = $this->memberWith($band, ['read:events']);
+
+        $this->actingAs($other)
+            ->get(route('View Contract Amendment', ['band' => $band, 'booking' => $booking, 'contractAmendment' => $amendment]))
+            ->assertForbidden();
+    }
+
+    public function test_a_draft_still_being_prepared_cannot_be_cancelled_but_a_stale_one_can(): void
+    {
+        [$user, $band, $booking, $event] = $this->signedBooking();
+        $amendment = $this->sentAmendment($booking, $event);
+        $amendment->update(['status' => 'draft', 'envelope_id' => null]);
+        $service = app(\App\Services\SignedContractAmendmentService::class);
+
+        try {
+            $service->cancel($amendment->fresh());
+            $this->fail('A fresh draft should not be cancellable.');
+        } catch (\InvalidArgumentException $e) {
+            $this->assertStringContainsString('still being prepared', $e->getMessage());
+        }
+        $this->assertSame('draft', $amendment->fresh()->status);
+
+        $this->travel(\App\Services\SignedContractAmendmentService::STALE_DRAFT_MINUTES + 1)->minutes();
+        $service->cancel($amendment->fresh());
+        $this->assertSame('cancelled', $amendment->fresh()->status);
+    }
+
+    public function test_send_that_fails_after_pandadoc_has_the_document_keeps_the_amendment(): void
+    {
+        [$user, $band, $booking, $event, $contact] = $this->signedBooking();
+        Http::swap(new \Illuminate\Http\Client\Factory());
+        Http::fake(function ($request) {
+            $url = $request->url();
+            if ($request->method() === 'POST' && str_ends_with($url, '/send')) {
+                return Http::response(['detail' => 'timeout'], 504);
+            }
+            if ($request->method() === 'PATCH') {
+                return Http::response(['detail' => 'nope'], 500);
+            }
+            if ($request->method() === 'POST') {
+                return Http::response(['id' => 'kept-envelope'], 201);
+            }
+
+            return Http::response(['id' => 'kept-envelope', 'status' => 'document.draft'], 200);
+        });
+
+        $this->postWeb($user, $band, $booking, [
+            'price' => 5500, 'signer_ids' => [$contact->id],
+        ])->assertSessionHasErrors('Amendment failed');
+
+        $amendment = $booking->contractAmendments()->sole();
+        $this->assertSame('sent', $amendment->status);
+        $this->assertSame('kept-envelope', $amendment->envelope_id);
+        Storage::disk('s3')->assertExists($amendment->getFilePath());
+    }
+
+    public function test_send_that_fails_after_pandadoc_has_the_document_is_cancelled_when_voided(): void
+    {
+        [$user, $band, $booking, $event, $contact] = $this->signedBooking();
+        Http::swap(new \Illuminate\Http\Client\Factory());
+        Http::fake(function ($request) {
+            if ($request->method() === 'POST' && str_ends_with($request->url(), '/send')) {
+                return Http::response(['detail' => 'boom'], 500);
+            }
+            if ($request->method() === 'PATCH') {
+                return Http::response([], 204);
+            }
+
+            return Http::response(['id' => 'void-envelope', 'status' => 'document.draft'], 201);
+        });
+
+        $this->postWeb($user, $band, $booking, [
+            'price' => 5500, 'signer_ids' => [$contact->id],
+        ])->assertSessionHasErrors('Amendment failed');
+
+        $this->assertSame('cancelled', $booking->contractAmendments()->sole()->status);
+    }
+
+    public function test_completion_pins_the_deposit_promised_in_the_amendment(): void
+    {
+        [$user, $band, $booking, $event] = $this->signedBooking();
+        $amendment = $this->sentAmendment($booking, $event);
+        $changeset = $amendment->changeset;
+        $changeset['deposit'] = '2500.00';
+        $amendment->update(['changeset' => $changeset]);
+
+        // The booking is edited while the amendment awaits signature.
+        $booking->update(['price' => 6000]);
+        $this->fakeSignedPandaDoc();
+
+        app(ContractCompletionService::class)->markAmendmentCompleted($amendment->fresh());
+
+        $booking->refresh();
+        $this->assertSame('5500.00', $booking->price);
+        $this->assertSame('2500.00', $booking->expected_deposit_amount);
+    }
+
+    public function test_sent_amendment_records_the_deposit_it_promises(): void
+    {
+        [$user, $band, $booking, $event, $contact] = $this->signedBooking();
+
+        $this->postWeb($user, $band, $booking, [
+            'price' => 5500, 'signer_ids' => [$contact->id],
+        ])->assertSessionHasNoErrors();
+
+        $this->assertSame('2500.00', $booking->contractAmendments()->sole()->changeset['deposit']);
+    }
+
+    public function test_completion_refreshes_the_payout_base(): void
+    {
+        [$user, $band, $booking, $event] = $this->signedBooking();
+        $payout = \App\Models\Payout::create([
+            'payable_type'    => Bookings::class,
+            'payable_id'      => $booking->id,
+            'band_id'         => $band->id,
+            'base_amount'     => 5000,
+            'adjusted_amount' => 5000,
+        ]);
+        $amendment = $this->sentAmendment($booking, $event);
+        $this->fakeSignedPandaDoc();
+
+        app(ContractCompletionService::class)->markAmendmentCompleted($amendment);
+
+        $payout->refresh();
+        $this->assertSame('5500.00', $payout->base_amount);
+        $this->assertSame('5500.00', $payout->adjusted_amount);
+    }
+
+    public function test_a_reduction_the_changed_event_cannot_absorb_comes_off_the_others(): void
+    {
+        [$user, $band, $booking, $event] = $this->signedBooking();
+        $event->update(['value' => 1000]);
+        $other = Events::factory()->create([
+            'eventable_type' => Bookings::class,
+            'eventable_id'   => $booking->id,
+            'start_time'     => '12:00',
+            'end_time'       => '14:00',
+            'value'          => 4000,
+        ]);
+        $amendment = $this->sentAmendment($booking, $event);
+        $changeset = $amendment->changeset;
+        $changeset['price'] = ['from' => '5000.00', 'to' => '3000.00'];
+        $amendment->update(['changeset' => $changeset]);
+        $this->fakeSignedPandaDoc();
+
+        app(ContractCompletionService::class)->markAmendmentCompleted($amendment->fresh());
+
+        $this->assertSame('0.00', $event->fresh()->value);
+        $this->assertSame('3000.00', $other->fresh()->value);
+        $this->assertSame('3000.00', $booking->fresh()->price);
+    }
 }

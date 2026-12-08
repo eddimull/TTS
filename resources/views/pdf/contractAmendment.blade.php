@@ -97,7 +97,7 @@
             ({{ $delta >= 0 ? 'an increase' : 'a decrease' }} of ${{ number_format(abs($delta), 2) }}).
         </p>
         <p class="mb-3">
-            The deposit of <strong>${{ number_format((float) $booking->expected_deposit_amount, 2) }}</strong> is unchanged.
+            The deposit of <strong>${{ number_format((float) ($amendment->changeset['deposit'] ?? $booking->expected_deposit_amount), 2) }}</strong> is unchanged.
             Payments Buyer has already made count toward the new total, and the remaining balance is due on the
             schedule set out in the Agreement.
         </p>
