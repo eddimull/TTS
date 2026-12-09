@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Exceptions\SignedContractNotReadyException;
+use App\Models\ContractAmendment;
 use App\Models\Contracts;
 use App\Services\ContractCompletionService;
 use Illuminate\Support\Facades\Log;
@@ -140,9 +141,15 @@ class ProcessPandadocWebhookJob extends SpatieProcessWebhookJob
 
     private function completeContractForEnvelope(?string $documentId): void
     {
-        $contract = Contracts::where('envelope_id', $documentId)->first();
+        if (!$documentId)
+        {
+            return;
+        }
 
-        if (!$contract)
+        $contract = Contracts::where('envelope_id', $documentId)->first();
+        $amendment = $contract ? null : ContractAmendment::where('envelope_id', $documentId)->first();
+
+        if (!$contract && !$amendment)
         {
             Log::warning('PandaDoc webhook: no contract for envelope', ['documentId' => $documentId]);
             return;
@@ -150,7 +157,10 @@ class ProcessPandadocWebhookJob extends SpatieProcessWebhookJob
 
         try
         {
-            app(ContractCompletionService::class)->markCompleted($contract);
+            $completion = app(ContractCompletionService::class);
+            $contract
+                ? $completion->markCompleted($contract)
+                : $completion->markAmendmentCompleted($amendment);
         }
         catch (SignedContractNotReadyException $e)
         {

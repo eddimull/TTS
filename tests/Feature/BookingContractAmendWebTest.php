@@ -82,4 +82,47 @@ class BookingContractAmendWebTest extends TestCase
         Exceptions::assertReported(PandaDocVoidException::class);
         $this->assertSame('pending', $booking->fresh()->status);
     }
+
+    public function test_member_without_booking_write_access_cannot_void_the_contract(): void
+    {
+        Config::set('services.pandadoc.api_key', 'fake-api-key');
+        Http::fake(['api.pandadoc.com/*' => Http::response([], 200)]);
+
+        $owner = User::factory()->create();
+        $band = Bands::factory()->create();
+        $band->owners()->create(['user_id' => $owner->id]);
+        $booking = Bookings::factory()->create([
+            'band_id'         => $band->id,
+            'status'          => 'pending',
+            'contract_option' => 'default',
+        ]);
+        $booking->contract()->create([
+            'author_id'   => $owner->id,
+            'status'      => 'sent',
+            'envelope_id' => 'pd-doc-789',
+        ]);
+        $reader = $this->memberWith($band, ['read:bookings']);
+
+        $this->actingAs($reader)
+            ->post(route('Amend Booking Contract', ['band' => $band, 'booking' => $booking]))
+            ->assertForbidden();
+
+        Http::assertNothingSent();
+        $this->assertSame('pending', $booking->fresh()->status);
+        $this->assertSame('sent', $booking->fresh()->contract->status);
+    }
+
+    private function memberWith(Bands $band, array $permissions): User
+    {
+        $member = User::factory()->create();
+        $band->members()->create(['user_id' => $member->id]);
+        setPermissionsTeamId($band->id);
+        foreach ($permissions as $permission) {
+            \Spatie\Permission\Models\Permission::findOrCreate($permission);
+        }
+        $member->givePermissionTo($permissions);
+        setPermissionsTeamId(0);
+
+        return $member;
+    }
 }

@@ -54,13 +54,7 @@ trait BookingTraits
         // Validate band has required address fields
         $this->validateBandAddressData();
 
-        $logoPath = str_replace('/images/', '', $this->band->logo);
-
-        // Use Storage facade instead of direct file_get_contents
-        $imageContents = Storage::disk('s3')->get($logoPath);
-        $base64Image = base64_encode($imageContents);
-        $mimeType = Storage::disk('s3')->mimeType($logoPath);
-        $dataUri = "data:{$mimeType};base64,{$base64Image}";
+        $dataUri = $this->bandLogoDataUri();
 
         $renderedView = view('pdf.bookingContract', [
             'booking' => $this,
@@ -80,6 +74,20 @@ trait BookingTraits
         ]);
 
         return $pdf;
+    }
+
+    /**
+     * The band's logo as a data URI, for embedding in generated PDFs.
+     */
+    public function bandLogoDataUri(): string
+    {
+        $logoPath = str_replace('/images/', '', $this->band->logo);
+
+        $imageContents = Storage::disk('s3')->get($logoPath);
+        $base64Image = base64_encode($imageContents);
+        $mimeType = Storage::disk('s3')->mimeType($logoPath);
+
+        return "data:{$mimeType};base64,{$base64Image}";
     }
 
     /**

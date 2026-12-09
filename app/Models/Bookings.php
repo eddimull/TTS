@@ -169,6 +169,11 @@ class Bookings extends Model implements Contractable, GoogleCalenderable
         return $this->morphOne(Contracts::class, 'contractable');
     }
 
+    public function contractAmendments(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(ContractAmendment::class, 'booking_id')->orderBy('number');
+    }
+
     public function author()
     {
         return $this->belongsTo(User::class, 'author_id');

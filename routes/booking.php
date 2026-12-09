@@ -82,6 +82,18 @@ Route::middleware(['auth', 'verified'])->group(function ()
         ->name('Amend Booking Contract')
         ->middleware('booking.access');
 
+    Route::post('bands/{band}/booking/{booking}/contract/amendments', [\App\Http\Controllers\ContractAmendmentsController::class, 'store'])
+        ->name('Store Contract Amendment')
+        ->middleware('booking.access');
+
+    Route::post('bands/{band}/booking/{booking}/contract/amendments/{contractAmendment}/cancel', [\App\Http\Controllers\ContractAmendmentsController::class, 'cancel'])
+        ->name('Cancel Contract Amendment')
+        ->middleware('booking.access');
+
+    Route::get('bands/{band}/booking/{booking}/contract/amendments/{contractAmendment}/view', [\App\Http\Controllers\ContractAmendmentsController::class, 'view'])
+        ->name('View Contract Amendment')
+        ->middleware('booking.access');
+
     Route::post('bands/{band}/booking/{booking}/finances', [BookingsController::class, 'storePayment'])
         ->name('Store Booking Payment')
         ->middleware('booking.access');

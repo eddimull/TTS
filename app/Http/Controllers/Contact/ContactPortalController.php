@@ -2,9 +2,11 @@
 
 namespace App\Http\Controllers\Contact;
 
+use App\Http\Controllers\ContractAmendmentsController;
 use App\Http\Controllers\Controller;
 use App\Http\Traits\ServesByteRanges;
 use App\Models\Bookings;
+use App\Models\ContractAmendment;
 use App\Models\Contacts;
 use App\Services\ContactPaymentService;
 use App\Services\MediaLibraryService;
@@ -82,6 +84,7 @@ class ContactPortalController extends Controller
                 },
                 'payments.invoice',
                 'contract',
+                'contractAmendments',
                 'questionnaireInstances',
             ])
             ->whereHas('events', fn ($q) => $q->where('date', '>=', now()->subMonths(6)))
@@ -168,6 +171,7 @@ class ContactPortalController extends Controller
                     'has_balance' => $booking->amount_due > 0,
                     'payments' => $paymentHistory,
                     'contract' => $contract,
+                    'amendments' => $this->portalAmendments($booking),
                     'questionnaires' => $booking->questionnaireInstances()
                         ->whereIn('status', ['sent', 'in_progress', 'submitted'])
                         ->orderByDesc('sent_at')
@@ -419,6 +423,57 @@ class ContactPortalController extends Controller
     /**
      * Download contract for a booking
      */
+    /**
+     * Amendments the client has been sent or has signed. Drafts are still being
+     * prepared and cancelled ones were withdrawn, so neither is shown.
+     */
+    private function portalAmendments(Bookings $booking): array
+    {
+        return $booking->contractAmendments
+            ->filter(fn (ContractAmendment $amendment) => $this->isVisibleInPortal($amendment))
+            ->map(fn (ContractAmendment $amendment) => [
+                'id'           => $amendment->id,
+                'title'        => $amendment->title(),
+                'status'       => $amendment->status,
+                'is_signed'    => $amendment->status === ContractAmendment::STATUS_COMPLETED,
+                'summary'      => $amendment->summaryLines(),
+                'note'         => $amendment->note,
+                'sent_at'      => $amendment->created_at?->format('M j, Y'),
+                'signed_at'    => $amendment->signed_at?->format('M j, Y'),
+                'download_url' => filled($amendment->asset_url)
+                    ? route('portal.booking.contract.amendment', [
+                        'booking'           => $booking->id,
+                        'contractAmendment' => $amendment->id,
+                    ])
+                    : null,
+            ])
+            ->values()
+            ->all();
+    }
+
+    private function isVisibleInPortal(ContractAmendment $amendment): bool
+    {
+        return in_array($amendment->status, [
+            ContractAmendment::STATUS_SENT,
+            ContractAmendment::STATUS_COMPLETED,
+        ], true);
+    }
+
+    public function downloadAmendment(Bookings $booking, ContractAmendment $contractAmendment)
+    {
+        $contact = Auth::guard('contact')->user();
+
+        if (!$booking->contacts->contains($contact->id)) {
+            abort(403, 'Unauthorized access to this booking.');
+        }
+
+        if ((int) $contractAmendment->booking_id !== (int) $booking->id || !$this->isVisibleInPortal($contractAmendment)) {
+            abort(404, 'Amendment not found.');
+        }
+
+        return ContractAmendmentsController::streamPdf($contractAmendment, 'attachment');
+    }
+
     public function downloadContract(Bookings $booking)
     {
         $contact = Auth::guard('contact')->user();
