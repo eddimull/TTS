@@ -77,6 +77,7 @@ class BookingFormatter
                 'envelope_id'  => $c->envelope_id,
                 'custom_terms' => $c->custom_terms,
                 'buyer_name_override' => $c->buyer_name_override,
+                'balance_due_days' => $c->balance_due_days,
                 'updated_at'   => $c->updated_at?->toIso8601String(),
             ];
         }
@@ -134,6 +135,7 @@ class BookingFormatter
             'email'      => $c->email,
             'phone'      => $c->phone,
             'role'       => $c->pivot->role ?? null,
+            'title'      => $c->pivot->title ?? null,
             'is_primary' => (bool) ($c->pivot->is_primary ?? false),
             'can_login'  => (bool) $c->can_login,
         ])->values()->all();

@@ -11,6 +11,15 @@
     // Always render at least one signature block so a preview without
     // contacts still has a signature line.
     $signatureBlocks = $signers->isNotEmpty() ? $signers : collect([null]);
+    $depositAmount = (float) $booking->expected_deposit_amount;
+    $hasDeposit = $depositAmount > 0;
+    $contractTerms = $booking->contract ?? new \App\Models\Contracts();
+    $balanceDueDays = $contractTerms->balanceDueDays();
+    $balanceDueClause = $contractTerms->balanceDueClause();
+    // "Devon Hyde, President/CEO" when the signer has a title on this booking.
+    $signerLabel = fn ($contact) => $contact
+        ? $contact->name . (filled($contact->pivot?->title) ? ', ' . $contact->pivot->title : '')
+        : null;
 @endphp
 <x-pdf.contractHeader>
     <img
@@ -73,7 +82,8 @@
     <div class="my-3">
         <p class="text-lg font-bold my-2 uppercase">Compensation and deposit</p>
         <p class="mb-3">Buyer will pay a total of <span class="font-bold">${{ number_format($booking->price,2) }}</span> to Artist as compensation for Artist’s performance.</p>
-        <p class="mb-3">Buyer will pay a deposit of <span class="font-bold">${{ number_format((float) $booking->expected_deposit_amount, 2) }}</span>, within three weeks of the execution of this Agreement. The deposit
+        @if ($hasDeposit)
+        <p class="mb-3">Buyer will pay a deposit of <span class="font-bold">${{ number_format($depositAmount, 2) }}</span>, within three weeks of the execution of this Agreement. The deposit
             is non-refundable after execution of this contract. The deposit shall be made payable to <strong>{{ $booking->band->name }}</strong> and
             shall be in form of <strong>check, money order, Venmo, cashier’s check, invoice, or credit card
                 (additional fees may apply)</strong>. If the Buyer pays the Deposit by check, which should be mailed to:</p>
@@ -84,12 +94,19 @@
                 <li>{{ $booking->band->city }}, {{ $booking->band->state }} {{ $booking->band->zip }}</li>
             </ul>
         </div>
+        @endif
         <p class="mb-3">
-            Buyer shall pay the remaining gross compensation of <span class="font-bold">${{ number_format((float) $booking->price - (float) $booking->expected_deposit_amount, 2) }}</span> at least ten (10) days before
-            Performance. <strong>If Buyer elects to pay via check, money order, or cashier's check, payment shall be made to
-                {{ $booking->band->name }} and must be received at least ten (10) days prior to Performance. If Buyer
+            Buyer shall pay the {{ $hasDeposit ? 'remaining' : 'full' }} gross compensation of <span class="font-bold">${{ number_format((float) $booking->price - $depositAmount, 2) }}</span> {{ $balanceDueClause }}.
+            @if ($balanceDueDays === 0)
+            <strong>Payment shall be made to {{ $booking->band->name }} by check, money order, cashier's check, Invoice, Venmo, or credit card
+                on the day of the Performance. (Additional fees may apply to credit card payments.)</strong>
+            @else
+            <strong>If Buyer elects to pay via check, money order, or cashier's check, payment shall be made to
+                {{ $booking->band->name }} and must be received {{ $balanceDueClause }}. If Buyer
                 elects to pay via Invoice, Venmo, or credit card, payment shall be made to {{ $booking->band->name }}
-                ten (10) days prior to the Performance. (Additional fees may apply to credit card payments.)</strong> In the event
+                {{ $balanceDueClause }}. (Additional fees may apply to credit card payments.)</strong>
+            @endif
+            In the event
             that Buyer requests that Artist perform past the end time set forth in this Agreement, and Artist chooses
             to continue performing, Buyer shall pay Artist <strong>${{ $booking->total_duration > 0 && $booking->event_count > 0 ? number_format(($booking->price / $booking->total_duration) * 1.5 / $booking->event_count, 2) : '0.00' }}</strong> directly for each additional sixty minutes of the
             Performance, limited to one additional hour, payable immediately following the Performance.
@@ -136,11 +153,11 @@
         @foreach ($signatureBlocks as $blockSigner)
             <div class="{{ $loop->first ? '' : 'mt-8' }}" style="page-break-inside: avoid;">
                 <div>
-                    <strong class="underline">{{ $hasBuyerOverride ? $buyerName : ($blockSigner?->name ?? $buyerName) }}</strong> - <strong>{{ date('m/d/Y') }}</strong>
+                    <strong class="underline">{{ $hasBuyerOverride ? $buyerName : ($signerLabel($blockSigner) ?? $buyerName) }}</strong> - <strong>{{ date('m/d/Y') }}</strong>
                 </div>
                 @if ($hasBuyerOverride && $blockSigner)
                     <div>
-                        By: <strong>{{ $blockSigner->name }}</strong>, on behalf of {{ $buyerName }}
+                        By: <strong>{{ $signerLabel($blockSigner) }}</strong>, on behalf of {{ $buyerName }}
                     </div>
                 @endif
                 <br />

@@ -5,8 +5,10 @@
             :booking="booking"
             :band="band"
             :buyer-name-override="buyerNameOverride"
+            :balance-due-days="balanceDueDays"
             @update:terms="updateTerms"
             @update:buyer-name-override="updateBuyerNameOverride"
+            @update:balance-due-days="updateBalanceDueDays"
             @generate-pdf="generatePDF"
             @save="saveContract"
             @send-contract="showSendContractPopup"
@@ -48,6 +50,7 @@ const unsavedChanges = ref(false);
 const showDialog = ref(false);
 const showDownloadDialog = ref(false);
 const buyerNameOverride = ref(props.booking?.contract?.buyer_name_override ?? '');
+const balanceDueDays = ref(props.booking?.contract?.balance_due_days ?? null);
 
 const updateTerms = (newTerms) => {
     terms.value = newTerms;
@@ -56,6 +59,11 @@ const updateTerms = (newTerms) => {
 
 const updateBuyerNameOverride = (value) => {
     buyerNameOverride.value = value;
+    unsavedChanges.value = true;
+};
+
+const updateBalanceDueDays = (value) => {
+    balanceDueDays.value = value;
     unsavedChanges.value = true;
 };
 
@@ -69,7 +77,11 @@ const saveContract = () =>
                 band: props.band.id,
                 booking: props.booking.id,
             }),
-            { custom_terms: terms.value, buyer_name_override: buyerNameOverride.value },
+            {
+                custom_terms: terms.value,
+                buyer_name_override: buyerNameOverride.value,
+                balance_due_days: balanceDueDays.value,
+            },
             {
                 preserveState: true,
                 preserveScroll: true,

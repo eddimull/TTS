@@ -88,8 +88,17 @@ class Bookings extends Model implements Contractable, GoogleCalenderable
     public function contacts()
     {
         return $this->belongsToMany(Contacts::class, 'booking_contacts', 'booking_id', 'contact_id')
-            ->withPivot(['id', 'role', 'is_primary', 'notes', 'additional_info'])
+            ->withPivot(['id', 'role', 'title', 'is_primary', 'notes', 'additional_info'])
             ->withTimestamps();
+    }
+
+    /**
+     * The booking_contacts rows themselves. The mobile contact routes bind
+     * {booking_contact} scoped to the booking through this relation.
+     */
+    public function bookingContacts()
+    {
+        return $this->hasMany(BookingContacts::class, 'booking_id');
     }
 
     public function primaryContact()
@@ -541,10 +550,14 @@ class Bookings extends Model implements Contractable, GoogleCalenderable
      * Should remind if:
      * - Event is 7 days away
      * - Full payment has not been made
+     * - The contract doesn't have the balance paid on the day of the event
      */
     public function getNeedsFinalPaymentReminderAttribute(): bool
     {
         if ($this->is_paid) {
+            return false;
+        }
+        if ($this->contract?->balance_due_days === 0) {
             return false;
         }
         $startDate = $this->start_date;

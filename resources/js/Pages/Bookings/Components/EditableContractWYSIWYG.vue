@@ -121,13 +121,19 @@
         <p class="mb-2">
           Buyer will pay a total of <span class="font-bold">${{ booking.price }}</span> to Artist as compensation for Artist's performance.
         </p>
-        <p class="mb-2">
+        <p
+          v-if="hasDeposit"
+          class="mb-2"
+        >
           Buyer will pay a deposit of <span class="font-bold">${{ depositAmount }}</span>, within three weeks of the execution of this Agreement. The deposit
           is non-refundable after execution of this contract. The deposit shall be made payable to <strong>{{ band.name }}</strong> and
           shall be in form of <strong>check, money order, Venmo, cashier's check, invoice, or credit card
             (additional fees may apply)</strong>. If the Buyer pays the Deposit by check, which should be mailed to:
         </p>
-        <div class="mb-2">
+        <div
+          v-if="hasDeposit"
+          class="mb-2"
+        >
           <ul>
             <li>{{ band.name }}</li>
             <li>{{ band.address }}</li>
@@ -135,15 +141,44 @@
           </ul>
         </div>
         <p class="mb-2">
-          Buyer shall pay the remaining gross compensation of <span class="font-bold">${{ remainingAmount }}</span> at least ten (10) days before Performance. <strong>If Buyer elects to pay via check, money order, or cashier's check,
-            payment shall be made to {{ band.name }} and must be received at least ten (10) days prior to Performance. If Buyer elects to pay via Invoice, Venmo, or credit card,
-            payment shall be made to {{ band.name }} ten (10) days prior to the Performance. (Additional fees may apply to credit card payments.)</strong> In the event that Buyer requests
+          Buyer shall pay the {{ hasDeposit ? 'remaining' : 'full' }} gross compensation of <span class="font-bold">${{ remainingAmount }}</span> {{ dueClause }}.
+          <strong v-if="dueDays === 0">Payment shall be made to {{ band.name }} by check, money order, cashier's check, Invoice, Venmo, or credit card
+            on the day of the Performance. (Additional fees may apply to credit card payments.)</strong>
+          <strong v-else>If Buyer elects to pay via check, money order, or cashier's check,
+            payment shall be made to {{ band.name }} and must be received {{ dueClause }}. If Buyer elects to pay via Invoice, Venmo, or credit card,
+            payment shall be made to {{ band.name }} {{ dueClause }}. (Additional fees may apply to credit card payments.)</strong> In the event that Buyer requests
           that Artist perform past the end time set forth in this Agreement, and Artist chooses to continue performing, Buyer shall pay Artist <span
             :title="overtimeTitle"
             class="font-bold cursor-help"
           >${{ overtimeRate }}</span> directly for each additional sixty minutes
           of the Performance, limited to one additional hour, payable immediately following the Performance.
         </p>
+        <div
+          v-if="editMode"
+          class="mb-2 p-3 border border-dashed border-gray-300 rounded"
+        >
+          <label
+            for="balance-due-days"
+            class="block text-sm font-medium mb-1"
+          >
+            Balance due (days before the performance)
+          </label>
+          <InputText
+            id="balance-due-days"
+            v-model="balanceDueLocal"
+            type="number"
+            min="0"
+            max="365"
+            class="w-32"
+            :placeholder="String(DEFAULT_BALANCE_DUE_DAYS)"
+            data-testid="balance-due-days"
+            @input="emitBalanceDueUpdate"
+          />
+          <p class="text-xs text-gray-400 mt-1">
+            Leave blank for the standard {{ DEFAULT_BALANCE_DUE_DAYS }} days. Enter 0 when the Buyer pays on the day of the performance.
+            For no deposit, set the booking's deposit to $0.
+          </p>
+        </div>
       </div>
       <draggable
         v-model="termsLocal"
@@ -246,7 +281,7 @@
           <strong class="underline">{{ displayBuyerName }}</strong> - <strong>{{ new Date().toLocaleDateString() }}</strong>
         </div>
         <div v-if="hasBuyerNameOverride">
-          By: <strong>{{ booking.contacts[0].name }}</strong>, on behalf of {{ displayBuyerName }}
+          By: <strong>{{ firstSignerLabel }}</strong>, on behalf of {{ displayBuyerName }}
         </div>
         <div class="mt-4">
           Signature: ___________________________
@@ -268,6 +303,7 @@ import InputText from 'primevue/inputtext';
 import Textarea from 'primevue/textarea';
 import { DateTime } from 'luxon';
 import { useDeposit } from '@/composables/useDeposit';
+import { DEFAULT_BALANCE_DUE_DAYS, balanceDueClause, balanceDueDays } from '@/utils/balanceDue';
 
 
   const props = defineProps({
@@ -286,13 +322,32 @@ import { useDeposit } from '@/composables/useDeposit';
     buyerNameOverride: {
       type: String,
       default: ''
+    },
+    balanceDueDays: {
+      type: Number,
+      default: null
     }
   });
 
-  const emit = defineEmits(['update:terms', 'update:buyerNameOverride', 'save', 'generate-pdf', 'send-contract']);
+  const emit = defineEmits(['update:terms', 'update:buyerNameOverride', 'update:balanceDueDays', 'save', 'generate-pdf', 'send-contract']);
 
   const bookingRef = toRef(props, 'booking');
   const { depositAmount, remainingAmount } = useDeposit(bookingRef);
+  const hasDeposit = computed(() => parseFloat(depositAmount.value) > 0);
+
+  // Blank means the standard terms (null); otherwise whole days before the show.
+  const balanceDueLocal = ref(props.balanceDueDays ?? '');
+  const balanceDueValue = computed(() => {
+    const raw = balanceDueLocal.value;
+    if (raw === '' || raw === null || raw === undefined) return null;
+    const days = Number(raw);
+    return Number.isInteger(days) && days >= 0 ? days : null;
+  });
+  const dueDays = computed(() => balanceDueDays(balanceDueValue.value));
+  const dueClause = computed(() => balanceDueClause(balanceDueValue.value));
+  const emitBalanceDueUpdate = () => {
+    emit('update:balanceDueDays', balanceDueValue.value);
+  };
 
   const termsLocal = ref([]);
   const editMode = ref(false);
@@ -310,10 +365,15 @@ import { useDeposit } from '@/composables/useDeposit';
     () => !!(buyerNameLocal.value && buyerNameLocal.value.trim().length),
   );
 
+  // "Devon Hyde, President/CEO" when the contact has a title on this booking.
+  const signerLabel = (contact) =>
+    contact ? [contact.name, contact.pivot?.title].filter(Boolean).join(', ') : '';
+  const firstSignerLabel = computed(() => signerLabel(props.booking.contacts?.[0]));
+
   const displayBuyerName = computed(() =>
     hasBuyerNameOverride.value
       ? buyerNameLocal.value
-      : props.booking.contacts[0]?.name,
+      : signerLabel(props.booking.contacts?.[0]),
   );
 
   const formattedDate = computed(() => {

@@ -30,6 +30,7 @@ class BookingContact extends FormRequest
             'phone' => 'nullable|string|max:12',
             'notes' => 'nullable|string',
             'role' => 'nullable|string',
+            'title' => 'nullable|string|max:255',
             'is_primary' => 'boolean',
             'additional_info' => 'nullable|string'
         ];

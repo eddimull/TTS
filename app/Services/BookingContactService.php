@@ -37,6 +37,7 @@ class BookingContactService
         $booking->contacts()->syncWithoutDetaching([
             $contact->id => [
                 'role'       => $data['role'] ?? null,
+                'title'      => $data['title'] ?? null,
                 'is_primary' => $data['is_primary'] ?? false,
             ],
         ]);
