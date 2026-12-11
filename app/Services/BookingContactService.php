@@ -19,9 +19,9 @@ class BookingContactService
      * Otherwise the band's contact with this email is reused (its name/phone
      * are left as they are) or a new one is created. Contacts are never
      * matched across bands. Re-attaching an attached contact updates its role
-     * and is_primary.
+     * and is_primary, and its title when one is given.
      *
-     * @param  array{contact_id?: int|null, name?: string, email?: string, phone?: string|null, role?: string|null, is_primary?: bool|null}  $data
+     * @param  array{contact_id?: int|null, name?: string, email?: string, phone?: string|null, role?: string|null, is_primary?: bool|null, title?: string|null}  $data
      */
     public function attach(Bands $band, Bookings $booking, array $data): Contacts
     {
@@ -34,13 +34,17 @@ class BookingContactService
             );
         }
 
-        $booking->contacts()->syncWithoutDetaching([
-            $contact->id => [
-                'role'       => $data['role'] ?? null,
-                'title'      => $data['title'] ?? null,
-                'is_primary' => $data['is_primary'] ?? false,
-            ],
-        ]);
+        $pivot = [
+            'role'       => $data['role'] ?? null,
+            'is_primary' => $data['is_primary'] ?? false,
+        ];
+        // Only touch the signer title when the caller sends one, so re-attaching
+        // a contact from a client that doesn't know about titles keeps it.
+        if (array_key_exists('title', $data)) {
+            $pivot['title'] = $data['title'];
+        }
+
+        $booking->contacts()->syncWithoutDetaching([$contact->id => $pivot]);
 
         // Pivot syncs skip model events; signal the booking explicitly.
         $booking->broadcastRefresh();

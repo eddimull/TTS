@@ -285,6 +285,21 @@ class ContractTermsConfigurableTest extends TestCase
             ->assertJsonPath('contacts.0.title', 'President/CEO');
     }
 
+    public function test_reattaching_a_contact_without_a_title_keeps_it(): void
+    {
+        $booking = $this->booking();
+        $contact = $this->attach($booking, 'Devon Hyde', 'President/CEO');
+        $service = app(\App\Services\BookingContactService::class);
+
+        $service->attach($this->band, $booking, ['contact_id' => $contact->id, 'role' => 'Signer']);
+        $pivot = $booking->fresh()->contacts->first()->pivot;
+        $this->assertSame('Signer', $pivot->role);
+        $this->assertSame('President/CEO', $pivot->title);
+
+        $service->attach($this->band, $booking, ['contact_id' => $contact->id, 'title' => null]);
+        $this->assertNull($booking->fresh()->contacts->first()->pivot->title);
+    }
+
     public function test_mobile_booking_contact_can_be_removed_but_only_through_its_own_booking(): void
     {
         $booking = $this->booking();

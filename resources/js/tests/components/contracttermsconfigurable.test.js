@@ -56,6 +56,14 @@ describe('EditableContractWYSIWYG contract terms', () => {
     expect(text(wrapper)).toContain('By: Devon Hyde, President/CEO, on behalf of Lake Charles Memorial Health System');
   });
 
+  it('keeps the title out of the Buyer party name but signs with it', () => {
+    const wrapper = mount(EditableContractWYSIWYG, { props: { booking: booking(), band, initialTerms: [] }, global });
+    const t = text(wrapper);
+
+    expect(t).toContain('with Devon Hyde (hereinafter referred to as "Buyer")');
+    expect(t).toContain('Devon Hyde, President/CEO -');
+  });
+
   it('uses the standard ten days by default', () => {
     const wrapper = mount(EditableContractWYSIWYG, { props: { booking: booking(), band, initialTerms: [] }, global });
 

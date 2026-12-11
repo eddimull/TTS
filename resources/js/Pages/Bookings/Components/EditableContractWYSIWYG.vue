@@ -278,7 +278,7 @@
         </p>
         <p>I Agree to the terms and conditions of this contract</p>
         <div>
-          <strong class="underline">{{ displayBuyerName }}</strong> - <strong>{{ new Date().toLocaleDateString() }}</strong>
+          <strong class="underline">{{ signatureBuyerName }}</strong> - <strong>{{ new Date().toLocaleDateString() }}</strong>
         </div>
         <div v-if="hasBuyerNameOverride">
           By: <strong>{{ firstSignerLabel }}</strong>, on behalf of {{ displayBuyerName }}
@@ -370,10 +370,16 @@ import { DEFAULT_BALANCE_DUE_DAYS, balanceDueClause, balanceDueDays } from '@/ut
     contact ? [contact.name, contact.pivot?.title].filter(Boolean).join(', ') : '';
   const firstSignerLabel = computed(() => signerLabel(props.booking.contacts?.[0]));
 
+  // The contracting party is name-only, as in the PDF; the title belongs to
+  // the signature block.
   const displayBuyerName = computed(() =>
     hasBuyerNameOverride.value
       ? buyerNameLocal.value
-      : signerLabel(props.booking.contacts?.[0]),
+      : props.booking.contacts?.[0]?.name,
+  );
+
+  const signatureBuyerName = computed(() =>
+    hasBuyerNameOverride.value ? buyerNameLocal.value : firstSignerLabel.value,
   );
 
   const formattedDate = computed(() => {
