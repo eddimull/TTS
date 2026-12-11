@@ -242,6 +242,8 @@ class ContractsController extends Controller
 
     public function amendBookingContract(Bands $band, Bookings $booking, ContractAmendmentService $amendmentService)
     {
+        abort_unless(Auth::user()?->canWrite('bookings', $booking->band_id), 403);
+
         try
         {
             $amendmentService->amend($booking);

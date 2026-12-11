@@ -315,6 +315,12 @@
                           Download Contract
                         </a>
                       </div>
+
+                      <ContractAmendmentsList
+                        v-if="booking.amendments?.length"
+                        :amendments="booking.amendments"
+                        class="mt-3 pt-3 border-t border-blue-200 dark:border-blue-800"
+                      />
                     </div>
 
                     <!-- Payment History -->
@@ -516,6 +522,7 @@ import { Link, router } from '@inertiajs/vue3';
 import ContactLayout from '@/Layouts/ContactLayout.vue';
 import StatusBadge from '@/Components/StatusBadge.vue';
 import DepositLine from './Components/DepositLine.vue';
+import ContractAmendmentsList from './Components/ContractAmendmentsList.vue';
 
 const props = defineProps({
   portal: Object,

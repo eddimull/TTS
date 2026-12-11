@@ -349,7 +349,7 @@ class BookingsController extends Controller
         );
 
         $booking->contacts()->syncWithoutDetaching([
-            $contact->id => $request->only(['role', 'is_primary', 'notes', 'additional_info'])
+            $contact->id => $request->only(['role', 'title', 'is_primary', 'notes', 'additional_info'])
         ]);
         // Pivot syncs skip model events; signal the booking explicitly.
         $booking->broadcastRefresh();
@@ -499,6 +499,16 @@ class BookingsController extends Controller
             'unreadCommentCount' => $this->unreadCommentCount($booking),
             'booking' => $booking,
             'band' => $band,
+            'amendments' => $booking->contractAmendments()->with('author')->get()
+                ->map(fn ($amendment) => $amendment->toSummaryArray())->values(),
+            'amendmentEvents' => $booking->events()->orderBy('date')->orderBy('start_time')->get()
+                ->map(fn ($event) => [
+                    'id'         => $event->id,
+                    'title'      => $event->title,
+                    'date'       => $event->date?->format('Y-m-d'),
+                    'start_time' => $event->start_time?->format('H:i'),
+                    'end_time'   => $event->end_time?->format('H:i'),
+                ])->values(),
         ]);
     }
 

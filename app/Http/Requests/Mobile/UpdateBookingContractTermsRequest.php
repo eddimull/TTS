@@ -18,6 +18,7 @@ class UpdateBookingContractTermsRequest extends FormRequest
             'custom_terms.*.title'   => ['nullable', 'string', 'max:255'],
             'custom_terms.*.content' => ['nullable', 'string'],
             'buyer_name_override'    => ['nullable', 'string', 'max:255'],
+            'balance_due_days'       => ['nullable', 'integer', 'min:0', 'max:365'],
         ];
     }
 }

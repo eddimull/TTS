@@ -108,6 +108,36 @@ trait Signable
     }
 
     /**
+     * Prefilled fields for PandaDoc, one `name` field per signer role.
+     *
+     * @param  array<int, array{first_name?: string, last_name?: string, role: string}>  $signerRecipients
+     */
+    public function getSignatureFields(array $signerRecipients): array
+    {
+        $fields = [];
+
+        foreach ($signerRecipients as $recipient)
+        {
+            $fields[$recipient['role'] . '_name'] = [
+                'value' => trim(($recipient['first_name'] ?? '') . ' ' . ($recipient['last_name'] ?? '')),
+                'role' => $recipient['role'],
+            ];
+        }
+
+        return $fields;
+    }
+
+    protected function signingEmailSubject(): string
+    {
+        return 'Contract for ' . $this->contractable->name;
+    }
+
+    protected function signingEmailMessage(): string
+    {
+        return 'Please sign this contract so we can make this official!';
+    }
+
+    /**
      * PandaDoc role for the signer at the given zero-based position. Must
      * match the `{signature:<role>}` tag rendered in the contract PDF.
      */
@@ -181,8 +211,8 @@ trait Signable
         $response = Http::withHeaders([
             'Authorization' => 'API-Key '  . $apiKey
         ])->post("https://api.pandadoc.com/public/v1/documents/{$documentId}/send", [
-            "message" => 'Please sign this contract so we can make this official!',
-            "subject" => 'Contract for ' . $this->contractable->name
+            "message" => $this->signingEmailMessage(),
+            "subject" => $this->signingEmailSubject(),
         ]);
 
         if ($response->successful())
@@ -397,7 +427,6 @@ trait Signable
     }
 
     abstract public function getPdfUrl(): string;
-    abstract public function getSignatureFields(array $signerRecipients): array;
     abstract public function getContractRecipients(): array;
     abstract public function getContractName(): string;
 }

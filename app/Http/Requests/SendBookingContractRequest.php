@@ -11,9 +11,16 @@ class SendBookingContractRequest extends FormRequest
 {
     use ResolvesContractRecipients;
 
-    public function authorize()
+    /**
+     * Route middleware checks band membership; sending a contract also needs
+     * booking write access.
+     */
+    public function authorize(): bool
     {
-        return true; // Access is enforced by the booking.access route middleware
+        $booking = $this->routeBooking();
+
+        return $booking !== null
+            && (bool) $this->user()?->canWrite('bookings', $booking->band_id);
     }
 
     /**

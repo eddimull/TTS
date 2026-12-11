@@ -31,7 +31,7 @@ class SendFinalPaymentReminders extends Command
     {
         $this->info('Sending final payment reminders...');
 
-        $bookings = Bookings::with(['contacts', 'band', 'events'])
+        $bookings = Bookings::with(['contacts', 'band', 'events', 'contract'])
             ->whereHas('events', function ($query) {
                 $query->where('date', '>', Carbon::now())
                     ->where('date', '<=', Carbon::now()->addDays(8)); // Within next 8 days

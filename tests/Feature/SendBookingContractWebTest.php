@@ -113,4 +113,42 @@ class SendBookingContractWebTest extends TestCase
         $this->assertCount(1, $recipients->where('email', $bride->email));
         $this->assertSame('signer1', $recipients->firstWhere('email', $bride->email)['role']);
     }
+
+    public function test_member_without_booking_write_access_cannot_send(): void
+    {
+        [, $band, $booking] = $this->makeSendableBooking();
+        $signer = $this->attachContact($booking, 'Solo Signer', true);
+        $reader = $this->memberWith($band, ['read:bookings']);
+
+        $this->send($reader, $band, $booking, ['signers' => [$signer->id]])->assertForbidden();
+
+        Http::assertNothingSent();
+        $this->assertSame('draft', $booking->fresh()->status);
+    }
+
+    public function test_member_with_booking_write_access_can_send(): void
+    {
+        [, $band, $booking] = $this->makeSendableBooking();
+        $signer = $this->attachContact($booking, 'Solo Signer', true);
+        $writer = $this->memberWith($band, ['read:bookings', 'write:bookings']);
+
+        $this->send($writer, $band, $booking, ['signers' => [$signer->id]])
+            ->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->assertSame('pending', $booking->fresh()->status);
+    }
+
+    private function memberWith(Bands $band, array $permissions): User
+    {
+        $member = User::factory()->create();
+        $band->members()->create(['user_id' => $member->id]);
+        setPermissionsTeamId($band->id);
+        foreach ($permissions as $permission) {
+            \Spatie\Permission\Models\Permission::findOrCreate($permission);
+        }
+        $member->givePermissionTo($permissions);
+        setPermissionsTeamId(0);
+
+        return $member;
+    }
 }

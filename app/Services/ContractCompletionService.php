@@ -4,8 +4,10 @@ namespace App\Services;
 
 use App\Exceptions\SignedContractNotReadyException;
 use App\Models\Bookings;
+use App\Models\ContractAmendment;
 use App\Models\Contracts;
 use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -19,7 +21,11 @@ class ContractCompletionService
             return;
         }
 
-        $this->storeSignedContractPdf($contract);
+        $contract->asset_url = $this->storeSignedPdf(
+            $contract->envelope_id,
+            $contract->contractable->band->site_name . '/' . $contract->contractable->name . '_signed_contract_' . time() . '.pdf',
+        );
+        $contract->save();
 
         $contract->status = 'completed';
         $contract->save();
@@ -41,23 +47,67 @@ class ContractCompletionService
     }
 
     /**
+     * Store the signed amendment and apply its changes to the booking. The
+     * changes and the `completed` status are written together, so a retry
+     * after a failure can't apply them twice.
+     *
+     * @throws SignedContractNotReadyException as for {@see markCompleted()}
+     */
+    public function markAmendmentCompleted(ContractAmendment $amendment): void
+    {
+        if ($amendment->status !== ContractAmendment::STATUS_SENT)
+        {
+            return;
+        }
+
+        $booking = $amendment->booking;
+        $assetUrl = $this->storeSignedPdf(
+            $amendment->envelope_id,
+            $booking->band->site_name . '/' . $booking->name . '_signed_amendment_' . $amendment->number . '_' . time() . '.pdf',
+        );
+
+        DB::transaction(function () use ($amendment, $assetUrl)
+        {
+            $amendment = ContractAmendment::whereKey($amendment->id)->lockForUpdate()->firstOrFail();
+
+            if ($amendment->status !== ContractAmendment::STATUS_SENT)
+            {
+                return;
+            }
+
+            app(SignedContractAmendmentService::class)->apply($amendment);
+
+            $amendment->update([
+                'asset_url' => $assetUrl,
+                'status'    => ContractAmendment::STATUS_COMPLETED,
+            ]);
+        });
+
+        // A note-only amendment changes no booking field, so nothing else
+        // would tell open pages and apps that its status moved to signed.
+        $booking->broadcastRefresh();
+    }
+
+    /**
      * Download the signed PDF from PandaDoc and store it on S3.
      *
      * @throws SignedContractNotReadyException when PandaDoc has not finished
      *         producing the signed document yet. The `recipient_completed`
      *         webhook fires before the document reaches `document.completed`
      *         and before the final PDF is rendered, so the caller must retry.
+     *
+     * @return string the stored path, as kept in `asset_url`
      */
-    private function storeSignedContractPdf(Contracts $contract): void
+    private function storeSignedPdf(string $envelopeId, string $path): string
     {
-        $this->assertDocumentCompleted($contract);
+        $this->assertDocumentCompleted($envelopeId);
 
         $response = $this->pandaDoc()
-            ->get('https://api.pandadoc.com/public/v1/documents/' . $contract->envelope_id . '/download');
+            ->get('https://api.pandadoc.com/public/v1/documents/' . $envelopeId . '/download');
 
         if ($response->status() === 202 || $response->status() === 409) {
             throw new SignedContractNotReadyException(
-                "PandaDoc has not finished generating the signed PDF for envelope {$contract->envelope_id} (HTTP {$response->status()})",
+                "PandaDoc has not finished generating the signed PDF for envelope {$envelopeId} (HTTP {$response->status()})",
                 $this->retryAfterSeconds($response),
             );
         }
@@ -66,28 +116,24 @@ class ContractCompletionService
 
         if ($response->body() === '') {
             throw new SignedContractNotReadyException(
-                "PandaDoc returned an empty PDF for envelope {$contract->envelope_id}",
+                "PandaDoc returned an empty PDF for envelope {$envelopeId}",
             );
         }
 
-        $assetUrl = $contract->contractable->band->site_name . '/'
-            . $contract->contractable->name . '_signed_contract_' . time() . '.pdf';
-
         Storage::disk('s3')->put(
-            $assetUrl,
+            $path,
             $response->body(),
             ['visibility' => 'public']
         );
 
-        $contract->asset_url = '/' . ltrim($assetUrl, '/');
-        $contract->save();
+        return '/' . ltrim($path, '/');
     }
 
-    private function assertDocumentCompleted(Contracts $contract): void
+    private function assertDocumentCompleted(string $envelopeId): void
     {
         $response = $this->pandaDoc()
             ->acceptJson()
-            ->get('https://api.pandadoc.com/public/v1/documents/' . $contract->envelope_id);
+            ->get('https://api.pandadoc.com/public/v1/documents/' . $envelopeId);
 
         $response->throw();
 
@@ -95,7 +141,7 @@ class ContractCompletionService
 
         if ($status !== 'document.completed') {
             throw new SignedContractNotReadyException(
-                "PandaDoc envelope {$contract->envelope_id} is not completed yet (status: " . ($status ?? 'unknown') . ")",
+                "PandaDoc envelope {$envelopeId} is not completed yet (status: " . ($status ?? 'unknown') . ")",
             );
         }
     }

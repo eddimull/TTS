@@ -28,6 +28,7 @@ class UpdateContractsRequest extends FormRequest
             'custom_terms.*.title' => ['required', 'string', 'min:3', 'max:255'],
             'custom_terms.*.content' => ['required', 'string', 'min:3'],
             'buyer_name_override' => ['nullable', 'string', 'max:255'],
+            'balance_due_days' => ['nullable', 'integer', 'min:0', 'max:365'],
         ];
     }
 

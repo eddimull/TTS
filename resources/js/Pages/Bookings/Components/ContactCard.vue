@@ -26,6 +26,9 @@
         <strong>Phone:</strong> {{ contact.phone }}
       </p>
       <p><strong>Role:</strong> {{ contact.pivot.role }}</p>
+      <p v-if="contact.pivot.title">
+        <strong>Title:</strong> {{ contact.pivot.title }}
+      </p>
       <p><strong>Primary:</strong> {{ contact.pivot.is_primary ? 'Yes' : 'No' }}</p>
       <p v-if="contact.pivot.notes">
         <strong>Notes:</strong> {{ contact.pivot.notes }}
@@ -115,6 +118,16 @@
           v-model="form.role"
           label="Role"
           type="text"
+          class="mt-1 block w-full rounded-md"
+        />
+      </div>
+      <div>
+        <Input
+          id="title"
+          v-model="form.title"
+          label="Title (printed under their name on the contract)"
+          type="text"
+          placeholder="e.g. President/CEO"
           class="mt-1 block w-full rounded-md"
         />
       </div>
@@ -217,6 +230,7 @@
     email: props.contact.email,
     phone: props.contact.phone || '',
     role: props.contact.pivot.role,
+    title: props.contact.pivot.title || '',
     is_primary: Boolean(props.contact.pivot.is_primary),
     notes: props.contact.pivot.notes || ''
   });

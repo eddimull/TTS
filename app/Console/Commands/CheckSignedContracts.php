@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Models\ContractAmendment;
 use App\Models\Contracts;
 use App\Services\ContractCompletionService;
 use Illuminate\Console\Command;
@@ -67,6 +68,34 @@ class CheckSignedContracts extends Command
             }
         }
 
+        $amendments = ContractAmendment::query()
+            ->with('booking.band')
+            ->where('status', ContractAmendment::STATUS_SENT)
+            ->whereNotNull('envelope_id')
+            ->where('created_at', '>', Carbon::now()->subMonths(2))
+            ->get();
+
+        foreach ($amendments as $amendment)
+        {
+            try
+            {
+                if ($this->documentStatus($amendment->envelope_id) === 'document.completed')
+                {
+                    $completionService->markAmendmentCompleted($amendment);
+                    $this->line("Completed {$amendment->title()} for: " . ($amendment->booking?->name ?? 'unknown'));
+                    $processedCount++;
+                }
+            }
+            catch (\Exception $e)
+            {
+                Log::error('Error processing contract amendment', [
+                    'amendment_id' => $amendment->id,
+                    'error'        => $e->getMessage(),
+                ]);
+                $errorCount++;
+            }
+        }
+
         $this->info("Processed {$processedCount} completed contracts.");
 
         if ($errorCount > 0)
@@ -75,5 +104,16 @@ class CheckSignedContracts extends Command
         }
 
         return self::SUCCESS;
+    }
+
+    private function documentStatus(string $envelopeId): ?string
+    {
+        return Http::withHeaders([
+            'Authorization' => 'API-Key ' . config('services.pandadoc.api_key'),
+        ])
+            ->acceptJson()
+            ->get('https://api.pandadoc.com/public/v1/documents/' . $envelopeId)
+            ->throw()
+            ->json('status');
     }
 }
