@@ -19,6 +19,7 @@ class StoreBookingContactRequest extends FormRequest
             'email'      => 'required_without:contact_id|email',
             'phone'      => 'nullable|string',
             'role'       => 'nullable|string|max:255',
+            'title'      => 'nullable|string|max:255',
             'is_primary' => 'boolean',
         ];
     }

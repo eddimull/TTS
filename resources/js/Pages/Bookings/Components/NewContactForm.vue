@@ -60,6 +60,21 @@
 
         <div>
             <label
+                for="title"
+                class="block text-sm font-medium text-gray-700 dark:text-gray-50"
+                >Title (printed under their name on the contract)</label
+            >
+            <input
+                id="title"
+                v-model="form.title"
+                type="text"
+                placeholder="e.g. President/CEO"
+                class="mt-1 block w-full rounded-md border-gray-300 shadow-sm dark:bg-slate-700 dark:text-gray-50 focus:border-indigo-300 focus:ring focus:ring-indigo-200 focus:ring-opacity-50"
+            />
+        </div>
+
+        <div>
+            <label
                 for="notes"
                 class="block text-sm font-medium text-gray-700 dark:text-gray-50"
                 >Notes</label
@@ -115,6 +130,7 @@ const form = useForm({
     email: "",
     phone: "",
     role: "",
+    title: "",
     notes: "",
     is_primary: false,
 });

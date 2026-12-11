@@ -720,6 +720,10 @@ class BookingsController extends Controller
         $contract->update([
             'custom_terms'        => $validated['custom_terms'],
             'buyer_name_override' => $validated['buyer_name_override'] ?? null,
+            // Older app versions don't send this: leave it as it is.
+            ...(array_key_exists('balance_due_days', $validated)
+                ? ['balance_due_days' => $validated['balance_due_days']]
+                : []),
         ]);
 
         return response()->json([

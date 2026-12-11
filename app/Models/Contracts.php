@@ -24,10 +24,12 @@ class Contracts extends Model
         'asset_url',
         'custom_terms',
         'buyer_name_override',
+        'balance_due_days',
     ];
 
     protected $casts = [
         'custom_terms' => 'array',
+        'balance_due_days' => 'integer',
         'updated_at' => 'date:Y-m-d h:i a',
         'signed_at' => 'datetime',
     ];
@@ -43,6 +45,35 @@ class Contracts extends Model
                     : null;
             }
         });
+    }
+
+    /** Days before the performance the balance is due when none is set. */
+    public const DEFAULT_BALANCE_DUE_DAYS = 10;
+
+    /** Days before the performance the balance is due; 0 is the day of the performance. */
+    public function balanceDueDays(): int
+    {
+        return $this->balance_due_days ?? self::DEFAULT_BALANCE_DUE_DAYS;
+    }
+
+    /**
+     * When the balance is due, as the contract words it: "on the day of the
+     * Performance" or "at least ten (10) days before the Performance".
+     */
+    public function balanceDueClause(): string
+    {
+        $days = $this->balanceDueDays();
+
+        if ($days === 0)
+        {
+            return 'on the day of the Performance';
+        }
+
+        $words = class_exists(\NumberFormatter::class)
+            ? (new \NumberFormatter('en', \NumberFormatter::SPELLOUT))->format($days)
+            : (string) $days;
+
+        return sprintf('at least %s (%d) %s before the Performance', $words, $days, $days === 1 ? 'day' : 'days');
     }
 
     public function contractable(): MorphTo

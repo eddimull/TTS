@@ -11,8 +11,10 @@ use Carbon\Carbon;
  *
  * A deposit is due 3 weeks after the contract is signed. A balance is due from
  * 7 days before the first event and only overdue once that event's date has
- * passed: the contract says 10 days, but clients may by agreement pay on or
- * before the performance. Payments apply to the deposit first.
+ * passed: the standard contract says 10 days, but clients may by agreement pay
+ * on or before the performance. A contract that sets its own balance due date
+ * (e.g. the day of the performance) is due on that date instead. Payments
+ * apply to the deposit first.
  */
 class PaymentDueService
 {
@@ -82,7 +84,7 @@ class PaymentDueService
         }
 
         $eventDate = $eventDate->copy()->startOfDay();
-        $balanceDue = $eventDate->copy()->subDays(self::BALANCE_DUE_DAYS_BEFORE_EVENT);
+        $balanceDue = $eventDate->copy()->subDays($this->balanceDueDaysBefore($booking));
         $depositDue = $signedAt->copy()->startOfDay()->addWeeks(self::DEPOSIT_DUE_WEEKS);
 
         // A written-off balance settles the booking like a payment would, so it
@@ -109,6 +111,15 @@ class PaymentDueService
             'balance' => $balance,
             'write_off' => $booking->writeOffSummary(),
         ];
+    }
+
+    /**
+     * Days before the first event the balance falls due: what the contract
+     * set, or the standard grace period when it uses the default terms.
+     */
+    private function balanceDueDaysBefore(Bookings $booking): int
+    {
+        return $booking->contract?->balance_due_days ?? self::BALANCE_DUE_DAYS_BEFORE_EVENT;
     }
 
     /** @return array<int, array> */

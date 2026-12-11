@@ -15,6 +15,7 @@ class UpdateBookingContactRequest extends FormRequest
     {
         return [
             'role'       => 'nullable|string|max:255',
+            'title'      => 'nullable|string|max:255',
             'is_primary' => 'boolean',
         ];
     }

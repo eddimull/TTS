@@ -18,6 +18,7 @@ class BookingContacts extends Model
         'booking_id',
         'contact_id',
         'role',
+        'title',
         'is_primary',
         'notes',
         'additional_info',

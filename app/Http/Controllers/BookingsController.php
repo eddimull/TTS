@@ -349,7 +349,7 @@ class BookingsController extends Controller
         );
 
         $booking->contacts()->syncWithoutDetaching([
-            $contact->id => $request->only(['role', 'is_primary', 'notes', 'additional_info'])
+            $contact->id => $request->only(['role', 'title', 'is_primary', 'notes', 'additional_info'])
         ]);
         // Pivot syncs skip model events; signal the booking explicitly.
         $booking->broadcastRefresh();
