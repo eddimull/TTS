@@ -199,4 +199,19 @@ class EventTimelineReanchorTest extends TestCase
             'Soundcheck' => ['2026-10-17 17:00', null],
         ], $times);
     }
+
+    public function test_a_drifted_overnight_item_still_ends_after_it_starts()
+    {
+        // Drift damage: the item is dated days before the event, so its start
+        // snaps to the new date; its end must stay the day after that start.
+        $event = $this->makeEvent([
+            ['title' => 'Late Set', 'time' => '2026-08-31 23:30', 'end' => '2026-09-01 00:30'],
+        ], '2026-09-04');
+
+        $event->update(['date' => '2026-09-11']);
+
+        $entry = $event->refresh()->additional_data->times[0];
+        $this->assertSame('2026-09-11 23:30', $entry->time);
+        $this->assertSame('2026-09-12 00:30', $entry->end);
+    }
 }
