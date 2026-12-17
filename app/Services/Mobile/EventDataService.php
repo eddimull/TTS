@@ -656,7 +656,9 @@ class EventDataService
      * The timeline entries to store from a request's `timeline`. An entry
      * keeps its `end` only when it has one; with no `end` key at all (apps
      * from before item end times) it keeps the end already stored for the
-     * same title and time, so editing on an older app doesn't wipe them.
+     * same title and time (compared as 'Y-m-d H:i', since the app rewrites
+     * "2026-12-20T15:00" as "2026-12-20 15:00"), so editing on an older app
+     * doesn't wipe them.
      *
      * @param  array<int, array<string, mixed>>  $entries
      * @param  iterable<mixed>  $stored
@@ -668,7 +670,7 @@ class EventDataService
         foreach ($stored as $old) {
             $old = (array) $old;
             if (! empty($old['end'])) {
-                $storedEnds[($old['title'] ?? '') . '|' . ($old['time'] ?? '')] = $old['end'];
+                $storedEnds[$this->timelineKey($old['title'] ?? '', $old['time'] ?? null)] = $old['end'];
             }
         }
 
@@ -677,7 +679,7 @@ class EventDataService
             $row = ['title' => $entry['title'], 'time' => $entry['time'] ?? null];
             $end = array_key_exists('end', $entry)
                 ? $entry['end']
-                : ($storedEnds[$row['title'] . '|' . ($row['time'] ?? '')] ?? null);
+                : ($storedEnds[$this->timelineKey($row['title'], $row['time'])] ?? null);
             if ($end !== null && $end !== '') {
                 $row['end'] = $end;
             }
@@ -685,5 +687,16 @@ class EventDataService
         }
 
         return $times;
+    }
+
+    /** An entry's title and time as a lookup key, the time without seconds or a 'T'. */
+    private function timelineKey(mixed $title, mixed $time): string
+    {
+        $time = is_string($time) ? $time : '';
+        if (preg_match('/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/', $time, $m)) {
+            $time = "{$m[1]} {$m[2]}";
+        }
+
+        return (is_string($title) ? $title : '') . '|' . $time;
     }
 }

@@ -104,6 +104,23 @@ class EventTimelineEndTest extends TestCase
         ], $this->storedTimes());
     }
 
+    public function test_update_from_an_app_without_ends_matches_times_written_with_a_t(): void
+    {
+        $this->event->update(['additional_data' => (object) ['times' => [
+            ['title' => 'Load In', 'time' => '2026-12-20T15:00', 'end' => '2026-12-20 15:30'],
+        ]]]);
+
+        // The app sends the same time back as "2026-12-20 15:00".
+        $this->api()->patchJson("/api/mobile/events/{$this->event->key}", [
+            'timeline' => [['title' => 'Load In', 'time' => '2026-12-20 15:00']],
+        ])->assertOk();
+
+        $this->assertEquals(
+            [['title' => 'Load In', 'time' => '2026-12-20 15:00', 'end' => '2026-12-20 15:30']],
+            $this->storedTimes(),
+        );
+    }
+
     public function test_update_rejects_an_overlong_end(): void
     {
         $this->api()->patchJson("/api/mobile/events/{$this->event->key}", [

@@ -59,6 +59,9 @@ class UpdateBookingEventRequest extends FormRequest
             'additional_data.times' => 'nullable|array',
             'additional_data.times.*.title' => 'required|string',
             'additional_data.times.*.time' => 'required|date_format:Y-m-d H:i',
+            // An item's optional end, as the app's timeline editor stores it.
+            // Without a rule validated() drops it, so a web save would wipe it.
+            'additional_data.times.*.end' => 'nullable|string|max:20',
             'additional_data.wedding' => 'nullable|array',
             'additional_data.wedding.onsite' => 'required_with:additional_data.wedding|boolean',
             'additional_data.wedding.dances' => 'nullable|array',
