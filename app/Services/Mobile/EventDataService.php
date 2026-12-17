@@ -339,7 +339,11 @@ class EventDataService
         $timeline = [];
         if ($ad && isset($ad->times) && is_array($ad->times)) {
             foreach ($ad->times as $t) {
-                $timeline[] = ['title' => $t->title ?? '', 'time' => $t->time ?? null];
+                $timeline[] = [
+                    'title' => $t->title ?? '',
+                    'time'  => $t->time ?? null,
+                    'end'   => $t->end ?? null,
+                ];
             }
             usort($timeline, fn ($a, $b) => strtotime($a['time'] ?? '0') - strtotime($b['time'] ?? '0'));
         }
@@ -602,10 +606,7 @@ class EventDataService
         }
 
         if ($request->has('timeline')) {
-            $ad->times = array_map(
-                fn ($entry) => ['title' => $entry['title'], 'time' => $entry['time'] ?? null],
-                $request->input('timeline', [])
-            );
+            $ad->times = $this->timelineFromRequest($request->input('timeline', []), $ad->times ?? []);
         }
 
         if ($request->has('lodging')) {
@@ -649,5 +650,53 @@ class EventDataService
         }
 
         return $ad;
+    }
+
+    /**
+     * The timeline entries to store from a request's `timeline`. An entry
+     * keeps its `end` only when it has one; with no `end` key at all (apps
+     * from before item end times) it keeps the end already stored for the
+     * same title and time (compared as 'Y-m-d H:i', since the app rewrites
+     * "2026-12-20T15:00" as "2026-12-20 15:00"), so editing on an older app
+     * doesn't wipe them.
+     *
+     * @param  array<int, array<string, mixed>>  $entries
+     * @param  iterable<mixed>  $stored
+     * @return list<array{title: string, time: string|null, end?: string}>
+     */
+    private function timelineFromRequest(array $entries, iterable $stored): array
+    {
+        $storedEnds = [];
+        foreach ($stored as $old) {
+            $old = (array) $old;
+            if (! empty($old['end'])) {
+                $storedEnds[$this->timelineKey($old['title'] ?? '', $old['time'] ?? null)] = $old['end'];
+            }
+        }
+
+        $times = [];
+        foreach ($entries as $entry) {
+            $row = ['title' => $entry['title'], 'time' => $entry['time'] ?? null];
+            $end = array_key_exists('end', $entry)
+                ? $entry['end']
+                : ($storedEnds[$this->timelineKey($row['title'], $row['time'])] ?? null);
+            if ($end !== null && $end !== '') {
+                $row['end'] = $end;
+            }
+            $times[] = $row;
+        }
+
+        return $times;
+    }
+
+    /** An entry's title and time as a lookup key, the time without seconds or a 'T'. */
+    private function timelineKey(mixed $title, mixed $time): string
+    {
+        $time = is_string($time) ? $time : '';
+        if (preg_match('/^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})/', $time, $m)) {
+            $time = "{$m[1]} {$m[2]}";
+        }
+
+        return (is_string($title) ? $title : '') . '|' . $time;
     }
 }

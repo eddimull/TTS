@@ -1892,6 +1892,12 @@
                                     "nullable": true,
                                     "description": "`HH:MM` (on the event's date) or `YYYY-MM-DD HH:MM`; null when not set yet",
                                     "example": "2025-06-14 14:00"
+                                },
+                                "end": {
+                                    "type": "string",
+                                    "nullable": true,
+                                    "description": "When the item finishes, same formats as `time`; null when it runs until the next item starts",
+                                    "example": "2025-06-14 15:30"
                                 }
                             }
                         },
@@ -2011,6 +2017,12 @@
                                             "nullable": true,
                                             "description": "`HH:MM` (on the event's date) or `YYYY-MM-DD HH:MM`; null when not set yet",
                                             "example": "2025-06-14 14:00"
+                                        },
+                                        "end": {
+                                            "type": "string",
+                                            "nullable": true,
+                                            "description": "When the item finishes, same formats as `time`; null when it runs until the next item starts",
+                                            "example": "2025-06-14 15:30"
                                         }
                                     }
                                 }

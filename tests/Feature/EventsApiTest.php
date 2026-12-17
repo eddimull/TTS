@@ -86,7 +86,7 @@ class EventsApiTest extends TestCase
         $this->assertSame('22:00', $event['end_time']);
         $this->assertSame('Suits', $event['attire']);
         $this->assertTrue($event['backline_provided']);
-        $this->assertSame([['title' => 'Load In', 'time' => '2026-11-14 14:00']], $event['timeline']);
+        $this->assertSame([['title' => 'Load In', 'time' => '2026-11-14 14:00', 'end' => null]], $event['timeline']);
         $this->assertSame('Sage', $event['wedding']['colors']);
 
         // Same shape the MCP get_event tool returns.
@@ -139,9 +139,9 @@ class EventsApiTest extends TestCase
         $this->assertNull($event['production_needed']);
         $this->assertSame('Smith Wedding', $event['title']);
         $this->assertSame([
-            ['title' => 'Load In', 'time' => '2026-11-14 15:00'],
-            ['title' => 'Last Call', 'time' => '2026-11-15 00:30'],
-            ['title' => 'Bouquet Toss', 'time' => null],
+            ['title' => 'Load In', 'time' => '2026-11-14 15:00', 'end' => null],
+            ['title' => 'Last Call', 'time' => '2026-11-15 00:30', 'end' => null],
+            ['title' => 'Bouquet Toss', 'time' => null, 'end' => null],
         ], $event['timeline']);
 
         // Same shape the MCP get_event tool returns.
@@ -169,6 +169,29 @@ class EventsApiTest extends TestCase
         $event = $this->event->fresh();
         $this->assertSame('2026-11-16', $event->date->format('Y-m-d'));
         $this->assertSame(['2026-11-16 13:00', '2026-11-17 00:30'], collect($event->additional_data->times)->pluck('time')->all());
+    }
+
+    public function test_timeline_item_ends_are_stored_and_read_back(): void
+    {
+        // An end that leaves a gap before the next item must survive, not be
+        // dropped so the item runs on until the next one starts.
+        $timeline = $this->patchEvent($this->event->id, [
+            'timeline' => [
+                ['title' => 'Load In', 'time' => '15:00', 'end' => '15:30'],
+                ['title' => 'Soundcheck', 'time' => '17:00', 'end' => null],
+                ['title' => 'Last Set', 'time' => '23:30', 'end' => '2026-11-15 00:30'],
+            ],
+        ])->assertOk()->json('event.timeline');
+
+        $this->assertSame([
+            ['title' => 'Load In', 'time' => '2026-11-14 15:00', 'end' => '2026-11-14 15:30'],
+            ['title' => 'Soundcheck', 'time' => '2026-11-14 17:00', 'end' => null],
+            ['title' => 'Last Set', 'time' => '2026-11-14 23:30', 'end' => '2026-11-15 00:30'],
+        ], $timeline);
+
+        $this->patchEvent($this->event->id, [
+            'timeline' => [['title' => 'Load In', 'time' => '15:00', 'end' => '25:00']],
+        ])->assertUnprocessable()->assertJsonValidationErrors('timeline.0.end');
     }
 
     public function test_wedding_details_are_merged(): void
@@ -272,9 +295,9 @@ class EventsApiTest extends TestCase
             ->json('event.timeline');
 
         $this->assertSame([
-            ['title' => 'Load In', 'time' => '2026-11-14 14:00'],
-            ['title' => 'Soundcheck', 'time' => '2026-11-14 16:00'],
-            ['title' => 'Ceremony', 'time' => null],
+            ['title' => 'Load In', 'time' => '2026-11-14 14:00', 'end' => null],
+            ['title' => 'Soundcheck', 'time' => '2026-11-14 16:00', 'end' => null],
+            ['title' => 'Ceremony', 'time' => null, 'end' => null],
         ], $timeline);
 
         // The read can be sent straight back.

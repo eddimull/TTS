@@ -20,7 +20,7 @@ use Laravel\Mcp\Server\Tools\Annotations\IsIdempotent;
 #[Description(<<<'TEXT'
 Updates one of the band's events (a booking's gig or a band event). Send only the fields to change; call get_event first to see the current values. Same rules as the developer API's PATCH /events/{id}. Requires events:write.
 
-- `timeline` REPLACES the whole timeline: to add, change or remove one entry, send the full list from get_event with your edit. An entry's `time` is "HH:MM" on the event's date, or "YYYY-MM-DD HH:MM" for another day (e.g. an end time after midnight); null means no time yet.
+- `timeline` REPLACES the whole timeline: to add, change or remove one entry, send the full list from get_event with your edit. An entry's `time` is "HH:MM" on the event's date, or "YYYY-MM-DD HH:MM" for another day (e.g. an end time after midnight); null means no time yet. An entry's optional `end` (same formats) is when it finishes; keep it when sending the list back.
 - Changing `date` moves the existing timeline with it. Changing `start_time`/`end_time` does not change the timeline; update its entries too if they should follow.
 - `wedding` fields are merged: only the ones you send change. `dances` and `details` each replace their whole list.
 - Booking price, status and contacts are booking fields: use update_booking.
@@ -62,6 +62,7 @@ class UpdateEvent extends BandTool
                 ->items($schema->object([
                     'title' => $schema->string()->max(255)->description('What happens, e.g. "Load In", "Soundcheck", "Grand Entrance".')->required(),
                     'time' => $schema->string()->pattern('^(\d{4}-\d{2}-\d{2} )?\d{2}:\d{2}$')->nullable()->description('"HH:MM" on the event\'s date, or "YYYY-MM-DD HH:MM"; null if not set yet.'),
+                    'end' => $schema->string()->pattern('^(\d{4}-\d{2}-\d{2} )?\d{2}:\d{2}$')->nullable()->description('When the item ends, same formats as time; null means it runs until the next item starts. Send back the end get_event returned, or it is cleared.'),
                 ]))
                 ->max(BandEventsService::MAX_TIMELINE_ENTRIES)
                 ->nullable()

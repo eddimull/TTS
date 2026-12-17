@@ -139,6 +139,25 @@ class BookingSubresourceEventsTest extends TestCase
         );
     }
 
+    public function test_editor_save_keeps_timeline_item_ends(): void
+    {
+        $event = $this->booking->events()->first();
+        $date = $event->date->format('Y-m-d');
+        $payload = $this->eventPayload(['date' => $date]);
+        $payload['additional_data']['times'] = [
+            ['title' => 'Load In', 'time' => "{$date} 15:00", 'end' => "{$date} 15:30"],
+            ['title' => 'Dinner', 'time' => "{$date} 18:00"],
+        ];
+
+        $this->actingAs($this->owner)
+            ->put(route('Update Booking Event', [$this->band->id, $this->booking->id, $event->id]), $payload)
+            ->assertSessionHasNoErrors();
+
+        $times = json_decode(json_encode($event->fresh()->additional_data->times), true);
+        $this->assertSame("{$date} 15:30", $times[0]['end'] ?? null);
+        $this->assertArrayNotHasKey('end', $times[1]);
+    }
+
     public function test_owner_can_update_event_end_time_via_subresource_endpoint(): void
     {
         // Backs the End Time field in the event editor's BasicInfo section.
