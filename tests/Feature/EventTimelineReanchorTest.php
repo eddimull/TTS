@@ -179,4 +179,24 @@ class EventTimelineReanchorTest extends TestCase
 
         $this->assertSame(['Load In' => '2026-10-10 16:00'], $this->times($event));
     }
+
+    public function test_changing_event_date_moves_item_end_times_too()
+    {
+        $event = $this->makeEvent([
+            ['title' => 'Load In', 'time' => '2026-10-10 16:00', 'end' => '2026-10-10 16:30'],
+            ['title' => 'Last Set', 'time' => '2026-10-10 23:30', 'end' => '2026-10-11 00:30'],
+            ['title' => 'Soundcheck', 'time' => '2026-10-10 17:00'],
+        ]);
+
+        $event->update(['date' => '2026-10-17']);
+
+        $times = collect($event->refresh()->additional_data->times)
+            ->mapWithKeys(fn ($t) => [$t->title => [$t->time, $t->end ?? null]])
+            ->all();
+        $this->assertSame([
+            'Load In' => ['2026-10-17 16:00', '2026-10-17 16:30'],
+            'Last Set' => ['2026-10-17 23:30', '2026-10-18 00:30'],
+            'Soundcheck' => ['2026-10-17 17:00', null],
+        ], $times);
+    }
 }

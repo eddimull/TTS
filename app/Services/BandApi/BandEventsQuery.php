@@ -137,7 +137,11 @@ class BandEventsQuery
             'backline_provided' => $flag('backline_provided'),
             'production_needed' => $flag('production_needed'),
             'timeline' => collect(isset($data->times) && is_array($data->times) ? $data->times : [])
-                ->map(fn ($entry) => ['title' => (string) ($entry->title ?? ''), 'time' => $this->timelineTime($entry->time ?? null)])
+                ->map(fn ($entry) => [
+                    'title' => (string) ($entry->title ?? ''),
+                    'time' => $this->timelineTime($entry->time ?? null),
+                    'end' => $this->timelineTime($entry->end ?? null),
+                ])
                 ->sortBy(fn (array $entry) => $entry['time'] ?? '9999') // untimed entries last
                 ->values()
                 ->all(),

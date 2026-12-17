@@ -354,8 +354,8 @@ class BandmateToolsTest extends TestCase
         $this->assertSame('Smith Wedding', $data['title']);
         $this->assertSame('22:00', $data['end_time']);
         $this->assertSame([
-            ['title' => 'Load In', 'time' => '2026-11-14 14:00'],
-            ['title' => 'Soundcheck', 'time' => '2026-11-14 16:00'],
+            ['title' => 'Load In', 'time' => '2026-11-14 14:00', 'end' => null],
+            ['title' => 'Soundcheck', 'time' => '2026-11-14 16:00', 'end' => null],
         ], $data['timeline']);
         $this->assertSame('All black', $data['attire']);
         $this->assertTrue($data['outside']);
