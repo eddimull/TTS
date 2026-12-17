@@ -35,6 +35,9 @@ class UpdateEventRequest extends FormRequest
             'timeline'               => 'sometimes|array',
             'timeline.*.title'       => 'required_with:timeline|string|max:255',
             'timeline.*.time'        => 'nullable|string|max:20',
+            // When the item ends, same formats as `time`. Null (or absent)
+            // means it runs until the next item starts.
+            'timeline.*.end'         => 'nullable|string|max:20',
             // Lodging is stored as a list of {title, type, data} rows in
             // additional_data.lodging. `data` is mixed — bool for the
             // "Provided" checkbox row, string for the text rows.

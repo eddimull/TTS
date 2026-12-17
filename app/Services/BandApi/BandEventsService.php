@@ -92,6 +92,12 @@ class BandEventsService
                     $fail('The :attribute must be a time as HH:MM or YYYY-MM-DD HH:MM.');
                 }
             }],
+            // When the item ends; null runs it until the next item starts.
+            'timeline.*.end' => ['nullable', function (string $attribute, mixed $value, \Closure $fail) {
+                if (! self::isTimelineTime($value)) {
+                    $fail('The :attribute must be a time as HH:MM or YYYY-MM-DD HH:MM.');
+                }
+            }],
             'wedding' => 'sometimes|required|array',
             'wedding.onsite' => 'sometimes|nullable|boolean',
             'wedding.colors' => 'sometimes|nullable|string|max:1000',
@@ -205,21 +211,27 @@ class BandEventsService
 
     /**
      * Store times as 'Y-m-d H:i' (as generated at booking creation),
-     * anchoring bare "HH:MM" times to the event's date.
+     * anchoring bare "HH:MM" times to the event's date. An entry's `end` is
+     * stored the same way, and only when it has one.
      *
-     * @param  list<array{title: string, time?: string|null}>  $timeline
-     * @return list<array{title: string, time: string|null}>
+     * @param  list<array{title: string, time?: string|null, end?: string|null}>  $timeline
+     * @return list<array{title: string, time: string|null, end?: string}>
      */
     private function anchorTimeline(Events $event, array $timeline): array
     {
         $date = $event->date->format('Y-m-d');
+        $anchor = fn (?string $time) => $time !== null && preg_match('/^\d{2}:\d{2}$/', $time)
+            ? "{$date} {$time}"
+            : $time;
 
-        return array_values(array_map(fn (array $entry) => [
-            'title' => $entry['title'],
-            'time' => isset($entry['time']) && preg_match('/^\d{2}:\d{2}$/', $entry['time'])
-                ? "{$date} {$entry['time']}"
-                : ($entry['time'] ?? null),
-        ], $timeline));
+        return array_values(array_map(function (array $entry) use ($anchor) {
+            $row = ['title' => $entry['title'], 'time' => $anchor($entry['time'] ?? null)];
+            if (! empty($entry['end'])) {
+                $row['end'] = $anchor($entry['end']);
+            }
+
+            return $row;
+        }, $timeline));
     }
 
     /**

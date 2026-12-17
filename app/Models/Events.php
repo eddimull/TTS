@@ -107,40 +107,93 @@ class Events extends Model implements GoogleCalenderable
         // back by index since foreach copies them.
         foreach ($additionalData->times as $i => $entry) {
             $isObject = is_object($entry);
-            $time = $isObject
-                ? ($entry->time ?? null)
-                : (is_array($entry) ? ($entry['time'] ?? null) : null);
-            if (!is_string($time) || !preg_match('/^(\d{4}-\d{2}-\d{2})([T ].*)$/', $time, $matches)) {
-                continue;
-            }
+            $read = fn (string $key) => $isObject
+                ? ($entry->$key ?? null)
+                : (is_array($entry) ? ($entry[$key] ?? null) : null);
 
-            try {
-                $entryDate = Carbon::createFromFormat('Y-m-d', $matches[1])->startOfDay();
-            } catch (\Exception $e) {
-                continue;
-            }
+            $time = $read('time');
+            $shifted = [
+                'time' => $this->reanchoredTimelineValue($time, $oldDate, $newDate),
+                // An item's optional `end` keeps its day offset from the
+                // item's start, so an overnight item still ends after it
+                // starts even when a drifted start is snapped to the date.
+                'end' => $this->reanchoredTimelineEnd($read('end'), $time, $oldDate, $newDate),
+            ];
 
-            // Entries near the old date keep their day offset (e.g. a
-            // next-day 00:30 end). Entries anchored anywhere else are drift
-            // damage from before re-anchoring existed — snap them to the
-            // event date so a date change always heals the timeline.
-            $offsetDays = (int) $oldDate->diffInDays($entryDate, false);
-            if (abs($offsetDays) > 1) {
-                $offsetDays = 0;
-            }
+            foreach ($shifted as $key => $value) {
+                if ($value === null) {
+                    continue;
+                }
 
-            $shifted = $newDate->copy()->addDays($offsetDays)->format('Y-m-d') . $matches[2];
-            if ($isObject) {
-                $entry->time = $shifted;
-            } else {
-                $additionalData->times[$i]['time'] = $shifted;
+                if ($isObject) {
+                    $entry->$key = $value;
+                } else {
+                    $additionalData->times[$i][$key] = $value;
+                }
+                $changed = true;
             }
-            $changed = true;
         }
 
         if ($changed) {
             $this->additional_data = $additionalData;
         }
+    }
+
+    /**
+     * A stored timeline value moved from $oldDate to $newDate, or null when
+     * it has no leading 'Y-m-d' date to move. Values near the old date keep
+     * their day offset (e.g. a next-day 00:30 end). Values anchored anywhere
+     * else are drift damage from before re-anchoring existed: they snap to
+     * the event date so a date change always heals the timeline.
+     */
+    private function reanchoredTimelineValue(mixed $value, Carbon $oldDate, Carbon $newDate): ?string
+    {
+        if (!is_string($value) || !preg_match('/^(\d{4}-\d{2}-\d{2})([T ].*)$/', $value, $matches)) {
+            return null;
+        }
+
+        try {
+            $entryDate = Carbon::createFromFormat('Y-m-d', $matches[1])->startOfDay();
+        } catch (\Exception $e) {
+            return null;
+        }
+
+        $offsetDays = (int) $oldDate->diffInDays($entryDate, false);
+        if (abs($offsetDays) > 1) {
+            $offsetDays = 0;
+        }
+
+        return $newDate->copy()->addDays($offsetDays)->format('Y-m-d') . $matches[2];
+    }
+
+    /**
+     * A timeline item's stored `end` moved with its item: on the moved
+     * start's day plus the end's day offset from the original start. With no
+     * dated start it moves on its own, like a time.
+     */
+    private function reanchoredTimelineEnd(mixed $end, mixed $start, Carbon $oldDate, Carbon $newDate): ?string
+    {
+        $newStart = $this->reanchoredTimelineValue($start, $oldDate, $newDate);
+        if ($newStart === null
+            || !is_string($end)
+            || !preg_match('/^(\d{4}-\d{2}-\d{2})([T ].*)$/', $end, $endParts)) {
+            return $this->reanchoredTimelineValue($end, $oldDate, $newDate);
+        }
+
+        try {
+            $startDate = Carbon::createFromFormat('Y-m-d', substr($start, 0, 10))->startOfDay();
+            $endDate = Carbon::createFromFormat('Y-m-d', $endParts[1])->startOfDay();
+        } catch (\Exception $e) {
+            return $this->reanchoredTimelineValue($end, $oldDate, $newDate);
+        }
+
+        $offsetDays = (int) $startDate->diffInDays($endDate, false);
+        if ($offsetDays < 0 || $offsetDays > 1) {
+            $offsetDays = 0;
+        }
+
+        return Carbon::createFromFormat('Y-m-d', substr($newStart, 0, 10))
+            ->addDays($offsetDays)->format('Y-m-d') . $endParts[2];
     }
 
     public function getRouteKeyName(): string
