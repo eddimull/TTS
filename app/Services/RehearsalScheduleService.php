@@ -317,18 +317,12 @@ class RehearsalScheduleService
      */
     protected function createVirtualEvent(RehearsalSchedule $schedule, Carbon $date): array
     {
-        // Parse default time if available, otherwise use a default rehearsal time
-        $time = '19:00:00'; // Default to 7 PM
-        if ($schedule->default_time) {
-            $time = Carbon::parse($schedule->default_time)->format('H:i:s');
-        }
-
         return [
             'id' => null, // Virtual event has no ID
             'key' => 'virtual-rehearsal-' . $schedule->id . '-' . $date->format('Y-m-d'),
             'title' => $schedule->name,
             'date' => $date->toDateString(),
-            'time' => $time,
+            'time' => $schedule->startTime(),
             'event_type_id' => $this->getRehearsalEventTypeId(),
             'event_type_name' => 'Rehearsal',
             'band_id' => $schedule->band_id,

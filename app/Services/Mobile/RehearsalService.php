@@ -131,6 +131,7 @@ class RehearsalService
         $rehearsal->events()->create([
             'key'           => $key,
             'date'          => $date,
+            'start_time'    => $schedule->startTime(),
             'title'         => $schedule->name,
             'event_type_id' => EventTypes::where('name', 'Rehearsal')->value('id'),
         ]);
