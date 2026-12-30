@@ -100,7 +100,7 @@
                   <div>
                     <span class="text-sm font-semibold text-gray-700 dark:text-gray-300">Time</span>
                     <p class="text-gray-900 dark:text-white text-lg">
-                      {{ formatTime(rehearsal.events?.[0]?.time) }}
+                      {{ formatTime(rehearsal.events?.[0]?.start_time) }}
                     </p>
                   </div>
 
@@ -347,6 +347,6 @@ const associationCards = computed(() =>
 
 const formatTime = (time) => {
     if (!time) return 'N/A';
-    return DateTime.fromFormat(time, 'HH:mm:ss').toLocaleString(DateTime.TIME_SIMPLE);
+    return DateTime.fromISO(time).toLocaleString(DateTime.TIME_SIMPLE);
 };
 </script>
