@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Carbon;
 
 class RehearsalSchedule extends Model
 {
@@ -48,6 +49,15 @@ class RehearsalSchedule extends Model
     public function rehearsals(): HasMany
     {
         return $this->hasMany(Rehearsal::class);
+    }
+
+    /**
+     * Start time (H:i:s) of a rehearsal generated from this schedule: its
+     * default time, or 7 PM when none is set.
+     */
+    public function startTime(): string
+    {
+        return Carbon::parse($this->default_time ?: '19:00')->format('H:i:s');
     }
 
     /**

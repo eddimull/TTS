@@ -180,7 +180,7 @@
                           </div>
                           <div>
                             <span class="text-gray-600 dark:text-gray-400">
-                              <strong>Time:</strong> {{ formatTime(rehearsal.events?.[0]?.time) }}
+                              <strong>Time:</strong> {{ formatTime(rehearsal.events?.[0]?.start_time) }}
                             </span>
                           </div>
                           <div v-if="rehearsal.venue_name">
@@ -285,7 +285,7 @@ const formatDate = (date) => {
 
 const formatTime = (time) => {
     if (!time) return 'N/A';
-    return DateTime.fromFormat(time, 'HH:mm:ss').toLocaleString(DateTime.TIME_SIMPLE);
+    return DateTime.fromISO(time).toLocaleString(DateTime.TIME_SIMPLE);
 };
 
 const formatDaysOfWeek = (days) => {
